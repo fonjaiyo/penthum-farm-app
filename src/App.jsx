@@ -8,7 +8,7 @@ import StockCountManager from './StockCountManager'
 
 export default function App() {
   // เมนูหลักระดับเดียวตาม Flow:
-  // 'order' | 'prepare' | 'manage_orders' | 'pack' | 'product' | 'customer' | 'expenses' | 'assets' | 'performance' | 'stock'
+  // 'order' | 'prepare' | 'manage_orders' | 'pack' | 'product' | 'customer' | 'expenses' | 'assets' | 'performance' | 'stock' | 'bom'
   const [activeTab, setActiveTab] = useState('order')
 
   const [products, setProducts] = useState([])
@@ -90,6 +90,31 @@ export default function App() {
     is_active: true
   })
 
+  // ==========================================
+  // STATE: จัดการสูตรผลิต & วัตถุดิบ (BOM & Materials)
+  // ==========================================
+  const [materials, setMaterials] = useState([])
+  const [bomHeaders, setBomHeaders] = useState([])
+  const [selectedBomProductSku, setSelectedBomProductSku] = useState('')
+  const [bomRecipeName, setBomRecipeName] = useState('สูตรมาตรฐาน')
+  const [bomBatchYield, setBomBatchYield] = useState('1')
+  const [bomNotes, setBomNotes] = useState('')
+  const [bomDraftItems, setBomDraftItems] = useState([]) // [{ material_id, usage_type, qty, notes }]
+  const [savingBom, setSavingBom] = useState(false)
+
+  const [isEditingMaterial, setIsEditingMaterial] = useState(false)
+  const [savingMaterial, setSavingMaterial] = useState(false)
+  const [materialForm, setMaterialForm] = useState({
+    id: null,
+    name: '',
+    unit: '',
+    purchase_price: '',
+    purchase_qty: '1',
+    account_code: '5101',
+    notes: '',
+    is_active: true
+  })
+
   useEffect(() => {
     fetchAllData()
   }, [])
@@ -97,7 +122,13 @@ export default function App() {
   async function fetchAllData() {
     try {
       setLoading(true)
-      await Promise.all([fetchProducts(), fetchCustomers(), fetchOrders()])
+      await Promise.all([
+        fetchProducts(),
+        fetchCustomers(),
+        fetchOrders(),
+        fetchMaterials(),
+        fetchBomHeaders()
+      ])
     } catch (error) {
       console.error('Error fetching data:', error.message)
     } finally {
@@ -130,6 +161,30 @@ export default function App() {
       .order('id', { ascending: false })
     if (error) throw error
     setOrders(data || [])
+  }
+
+  async function fetchMaterials() {
+    const { data, error } = await supabase
+      .from('materials')
+      .select('*')
+      .order('id', { ascending: true })
+    if (error) {
+      console.warn('fetchMaterials:', error.message)
+      return
+    }
+    setMaterials(data || [])
+  }
+
+  async function fetchBomHeaders() {
+    const { data, error } = await supabase
+      .from('product_bom_headers')
+      .select('*, product_bom_items(*)')
+      .order('id', { ascending: true })
+    if (error) {
+      console.warn('fetchBomHeaders:', error.message)
+      return
+    }
+    setBomHeaders(data || [])
   }
 
   // ตัวช่วยดูประเภทลูกค้าและราคาต่อหน่วย
@@ -835,6 +890,230 @@ export default function App() {
     }
   }
 
+  // ==========================================
+  // LOGIC: จัดการสูตรผลิต (BOM) & วัตถุดิบ (Materials)
+  // ==========================================
+  function handleSelectBomProduct(sku) {
+    setSelectedBomProductSku(sku)
+    setMessage('')
+    if (!sku) {
+      setBomRecipeName('สูตรมาตรฐาน')
+      setBomBatchYield('1')
+      setBomNotes('')
+      setBomDraftItems([])
+      return
+    }
+    const existingHeader = bomHeaders.find(h => h.product_sku === sku && h.is_active !== false) ||
+      bomHeaders.find(h => h.product_sku === sku)
+    if (existingHeader) {
+      setBomRecipeName(existingHeader.recipe_name || 'สูตรมาตรฐาน')
+      setBomBatchYield(String(existingHeader.batch_yield_qty || 1))
+      setBomNotes(existingHeader.notes || '')
+      const sortedItems = [...(existingHeader.product_bom_items || [])].sort(
+        (a, b) => (a.sort_order || 0) - (b.sort_order || 0)
+      )
+      setBomDraftItems(
+        sortedItems.map(item => ({
+          material_id: String(item.material_id),
+          usage_type: item.usage_type || 'batch',
+          qty: String(item.qty ?? ''),
+          notes: item.notes || ''
+        }))
+      )
+    } else {
+      setBomRecipeName('สูตรมาตรฐาน')
+      setBomBatchYield('1')
+      setBomNotes('')
+      setBomDraftItems([])
+    }
+  }
+
+  function handleAddBomRow() {
+    const defaultMat = materials.find(m => m.is_active !== false)
+    setBomDraftItems(prev => [
+      ...prev,
+      {
+        material_id: defaultMat ? String(defaultMat.id) : '',
+        usage_type: 'batch',
+        qty: '',
+        notes: ''
+      }
+    ])
+  }
+
+  function handleUpdateBomRow(index, field, value) {
+    setBomDraftItems(prev =>
+      prev.map((row, idx) => (idx === index ? { ...row, [field]: value } : row))
+    )
+  }
+
+  function handleRemoveBomRow(index) {
+    setBomDraftItems(prev => prev.filter((_, idx) => idx !== index))
+  }
+
+  function calculateBomCosts() {
+    const yieldQty = Math.max(0.0001, Number(bomBatchYield) || 1)
+    let totalBatchCost = 0
+
+    bomDraftItems.forEach(row => {
+      const mat = materials.find(m => String(m.id) === String(row.material_id))
+      const unitCost = mat ? Number(mat.unit_cost) || 0 : 0
+      const qty = Number(row.qty) || 0
+      if (row.usage_type === 'per_unit') {
+        totalBatchCost += unitCost * qty * yieldQty
+      } else {
+        totalBatchCost += unitCost * qty
+      }
+    })
+
+    return {
+      totalBatchCost,
+      costPerUnit: totalBatchCost / yieldQty
+    }
+  }
+
+  async function handleSaveBom(e) {
+    e.preventDefault()
+    if (!selectedBomProductSku) {
+      setMessage('❌ กรุณาเลือกสินค้าที่ต้องการผูกสูตรผลิตก่อนครับ')
+      return
+    }
+    const yieldQty = Number(bomBatchYield)
+    if (!yieldQty || yieldQty <= 0) {
+      setMessage('❌ กรุณาระบุจำนวนผลผลิตต่อ 1 สูตร (Batch Yield) ให้มากกว่า 0 ครับ')
+      return
+    }
+    const validRows = bomDraftItems.filter(r => r.material_id && Number(r.qty) > 0)
+    if (validRows.length === 0) {
+      setMessage('❌ กรุณาเพิ่มรายการวัตถุดิบอย่างน้อย 1 รายการครับ')
+      return
+    }
+
+    try {
+      setSavingBom(true)
+      setMessage('')
+
+      const recipeTitle = bomRecipeName.trim() || 'สูตรมาตรฐาน'
+      const { data: headerData, error: headerErr } = await supabase
+        .from('product_bom_headers')
+        .upsert(
+          [
+            {
+              product_sku: selectedBomProductSku,
+              recipe_name: recipeTitle,
+              batch_yield_qty: yieldQty,
+              notes: bomNotes.trim() || null,
+              is_active: true
+            }
+          ],
+          { onConflict: 'product_sku,recipe_name' }
+        )
+        .select()
+
+      if (headerErr) throw headerErr
+      const bomId = headerData[0].id
+
+      const { error: delErr } = await supabase
+        .from('product_bom_items')
+        .delete()
+        .eq('bom_id', bomId)
+      if (delErr) throw delErr
+
+      const itemsPayload = validRows.map((row, idx) => ({
+        bom_id: bomId,
+        material_id: Number(row.material_id),
+        usage_type: row.usage_type || 'batch',
+        qty: Number(row.qty),
+        notes: row.notes.trim() || null,
+        sort_order: (idx + 1) * 10
+      }))
+
+      const { error: insErr } = await supabase
+        .from('product_bom_items')
+        .insert(itemsPayload)
+      if (insErr) throw insErr
+
+      await fetchBomHeaders()
+      setMessage(`✅ บันทึกสูตรผลิต (BOM) ของสินค้า ${selectedBomProductSku} เรียบร้อยแล้ว!`)
+    } catch (error) {
+      setMessage('❌ บันทึกสูตรผลิตไม่สำเร็จ: ' + error.message)
+    } finally {
+      setSavingBom(false)
+    }
+  }
+
+  function resetMaterialForm() {
+    setIsEditingMaterial(false)
+    setMaterialForm({
+      id: null,
+      name: '',
+      unit: '',
+      purchase_price: '',
+      purchase_qty: '1',
+      account_code: '5101',
+      notes: '',
+      is_active: true
+    })
+  }
+
+  function handleSelectEditMaterial(mat) {
+    setIsEditingMaterial(true)
+    setMaterialForm({
+      id: mat.id,
+      name: mat.name,
+      unit: mat.unit,
+      purchase_price: mat.purchase_price ?? '',
+      purchase_qty: mat.purchase_qty ?? '1',
+      account_code: mat.account_code || '5101',
+      notes: mat.notes || '',
+      is_active: mat.is_active !== false
+    })
+  }
+
+  async function handleSaveMaterial(e) {
+    e.preventDefault()
+    if (!materialForm.name.trim() || !materialForm.unit.trim()) {
+      setMessage('❌ กรุณากรอกชื่อวัตถุดิบและหน่วยนับให้ครบครับ')
+      return
+    }
+    const pPrice = Number(materialForm.purchase_price) || 0
+    const pQty = Math.max(0.0001, Number(materialForm.purchase_qty) || 1)
+
+    try {
+      setSavingMaterial(true)
+      setMessage('')
+      const payload = {
+        name: materialForm.name.trim(),
+        unit: materialForm.unit.trim(),
+        purchase_price: pPrice,
+        purchase_qty: pQty,
+        account_code: materialForm.account_code.trim() || '5101',
+        notes: materialForm.notes.trim() || null,
+        is_active: materialForm.is_active
+      }
+
+      if (isEditingMaterial && materialForm.id) {
+        const { error } = await supabase
+          .from('materials')
+          .update(payload)
+          .eq('id', materialForm.id)
+        if (error) throw error
+        setMessage(`✅ แก้ไขวัตถุดิบ "${payload.name}" เรียบร้อยแล้ว!`)
+      } else {
+        const { error } = await supabase.from('materials').insert([payload])
+        if (error) throw error
+        setMessage(`✅ เพิ่มวัตถุดิบ "${payload.name}" เรียบร้อยแล้ว!`)
+      }
+
+      resetMaterialForm()
+      await fetchMaterials()
+    } catch (error) {
+      setMessage('❌ บันทึกวัตถุดิบไม่สำเร็จ: ' + error.message)
+    } finally {
+      setSavingMaterial(false)
+    }
+  }
+
   const navBtnStyle = (tabKey, activeColor) => ({
     padding: '10px 15px',
     borderRadius: '6px',
@@ -922,6 +1201,8 @@ export default function App() {
       </table>
     </div>
   )
+
+  const bomCostSummary = calculateBomCosts()
 
   return (
     <div style={{ padding: '16px', fontFamily: 'sans-serif', maxWidth: '1050px', margin: '0 auto', color: '#222' }}>
@@ -1018,6 +1299,21 @@ export default function App() {
             style={navBtnStyle('stock', '#1e40af')}
           >
             📊 นับสต็อก
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('bom')
+              setMessage('')
+              setEditingOrder(null)
+              setPrintingOrder(null)
+              fetchMaterials()
+              fetchBomHeaders()
+            }}
+            style={navBtnStyle('bom', '#b45309')}
+          >
+            🧪 สูตรผลิต (BOM)
           </button>
         </nav>
       </div>
@@ -2098,6 +2394,395 @@ export default function App() {
       {/* ตรวจนับและอัปเดตสต็อกสินค้า (Stock Count Manager)                    */}
       {/* ===================================================================== */}
       {activeTab === 'stock' && <StockCountManager />}
+
+      {/* ===================================================================== */}
+      {/* จัดการสูตรการผลิต (BOM) & วัตถุดิบ (Materials)                        */}
+      {/* ===================================================================== */}
+      {activeTab === 'bom' && (
+        <div>
+          {/* ส่วนที่ 1: สูตรการผลิต (BOM) ของสินค้า */}
+          <div style={{ background: '#fffbeb', padding: '18px', borderRadius: '8px', marginBottom: '24px', border: '2px solid #f59e0b' }}>
+            <h2 style={{ marginTop: 0, color: '#92400e' }}>🧪 จัดการสูตรการผลิต (BOM)</h2>
+
+            <form onSubmit={handleSaveBom}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+                <div>
+                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>เลือกสินค้า *</label>
+                  <select
+                    value={selectedBomProductSku}
+                    onChange={(e) => handleSelectBomProduct(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '9px',
+                      boxSizing: 'border-box',
+                      backgroundColor: '#ffffff',
+                      color: '#111111',
+                      fontSize: '15px',
+                      borderRadius: '4px',
+                      border: '1px solid #888888'
+                    }}
+                  >
+                    <option value="" style={{ color: '#111111', backgroundColor: '#ffffff' }}>
+                      -- เลือกสินค้า --
+                    </option>
+                    {products.map((p) => {
+                      const hasBom = bomHeaders.some(h => h.product_sku === p.sku && h.is_active !== false)
+                      return (
+                        <option
+                          key={p.sku}
+                          value={p.sku}
+                          style={{ color: '#111111', backgroundColor: '#ffffff' }}
+                        >
+                          {p.sku} - {p.name} ({p.unit}) {hasBom ? '✅' : ''}
+                        </option>
+                      )
+                    })}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>ชื่อสูตร *</label>
+                  <input
+                    type="text"
+                    value={bomRecipeName}
+                    onChange={(e) => setBomRecipeName(e.target.value)}
+                    placeholder="เช่น สูตรมาตรฐาน"
+                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>1 สูตรผลิตได้ (หน่วยสินค้า) *</label>
+                  <input
+                    type="number"
+                    min="0.0001"
+                    step="any"
+                    value={bomBatchYield}
+                    onChange={(e) => setBomBatchYield(e.target.value)}
+                    placeholder="เช่น 7 หรือ 20"
+                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>หมายเหตุสูตร</label>
+                  <input
+                    type="text"
+                    value={bomNotes}
+                    onChange={(e) => setBomNotes(e.target.value)}
+                    placeholder="เช่น ยังไม่รวมค่าแรง"
+                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              {selectedBomProductSku && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                    <h4 style={{ margin: 0 }}>รายการวัตถุดิบ / บรรจุภัณฑ์ในสูตร</h4>
+                    <button
+                      type="button"
+                      onClick={handleAddBomRow}
+                      style={{ background: '#0284c7', color: '#fff', border: 'none', padding: '7px 14px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}
+                    >
+                      ➕ เพิ่มแถววัตถุดิบ
+                    </button>
+                  </div>
+
+                  <div style={{ overflowX: 'auto', marginBottom: '14px' }}>
+                    <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
+                      <thead>
+                        <tr style={{ background: '#fef3c7' }}>
+                          <th>วัตถุดิบ</th>
+                          <th style={{ width: '150px' }}>รูปแบบการใช้</th>
+                          <th style={{ width: '110px' }}>ปริมาณที่ใช้</th>
+                          <th>หน่วย</th>
+                          <th>ราคา/หน่วย</th>
+                          <th>ต้นทุนรวม</th>
+                          <th>หมายเหตุ</th>
+                          <th style={{ width: '60px' }}>ลบ</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {bomDraftItems.length === 0 ? (
+                          <tr>
+                            <td colSpan="8" style={{ textAlign: 'center', padding: '14px', color: '#666' }}>
+                              ยังไม่มีรายการวัตถุดิบในสูตรนี้ กดปุ่ม "➕ เพิ่มแถววัตถุดิบ" ด้านบน
+                            </td>
+                          </tr>
+                        ) : (
+                          bomDraftItems.map((row, idx) => {
+                            const mat = materials.find(m => String(m.id) === String(row.material_id))
+                            const unitCost = mat ? Number(mat.unit_cost) || 0 : 0
+                            const qty = Number(row.qty) || 0
+                            const yieldQty = Math.max(0.0001, Number(bomBatchYield) || 1)
+                            const rowTotalCost = row.usage_type === 'per_unit'
+                              ? unitCost * qty * yieldQty
+                              : unitCost * qty
+
+                            return (
+                              <tr key={idx}>
+                                <td>
+                                  <select
+                                    value={row.material_id}
+                                    onChange={(e) => handleUpdateBomRow(idx, 'material_id', e.target.value)}
+                                    style={{
+                                      width: '100%',
+                                      padding: '6px',
+                                      backgroundColor: '#ffffff',
+                                      color: '#111111',
+                                      borderRadius: '4px',
+                                      border: '1px solid #888888'
+                                    }}
+                                  >
+                                    <option value="" style={{ color: '#111111', backgroundColor: '#ffffff' }}>
+                                      -- เลือกวัตถุดิบ --
+                                    </option>
+                                    {materials.map((m) => (
+                                      <option
+                                        key={m.id}
+                                        value={m.id}
+                                        style={{ color: '#111111', backgroundColor: '#ffffff' }}
+                                      >
+                                        {m.name} ({m.unit})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td>
+                                  <select
+                                    value={row.usage_type}
+                                    onChange={(e) => handleUpdateBomRow(idx, 'usage_type', e.target.value)}
+                                    style={{
+                                      width: '100%',
+                                      padding: '6px',
+                                      backgroundColor: '#ffffff',
+                                      color: '#111111',
+                                      borderRadius: '4px',
+                                      border: '1px solid #888888'
+                                    }}
+                                  >
+                                    <option value="batch" style={{ color: '#111111', backgroundColor: '#ffffff' }}>
+                                      ต่อ 1 สูตร (Batch)
+                                    </option>
+                                    <option value="per_unit" style={{ color: '#111111', backgroundColor: '#ffffff' }}>
+                                      ต่อ 1 ชิ้น (Per Unit)
+                                    </option>
+                                  </select>
+                                </td>
+                                <td>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    value={row.qty}
+                                    onChange={(e) => handleUpdateBomRow(idx, 'qty', e.target.value)}
+                                    placeholder="0"
+                                    style={{ width: '85px', padding: '6px', textAlign: 'right' }}
+                                  />
+                                </td>
+                                <td style={{ textAlign: 'center' }}>{mat ? mat.unit : '-'}</td>
+                                <td style={{ textAlign: 'right' }}>{unitCost.toFixed(4)}</td>
+                                <td style={{ textAlign: 'right', fontWeight: 'bold' }}>{rowTotalCost.toFixed(2)}</td>
+                                <td>
+                                  <input
+                                    type="text"
+                                    value={row.notes}
+                                    onChange={(e) => handleUpdateBomRow(idx, 'notes', e.target.value)}
+                                    placeholder="หมายเหตุ..."
+                                    style={{ width: '100%', padding: '6px', boxSizing: 'border-box' }}
+                                  />
+                                </td>
+                                <td style={{ textAlign: 'center' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveBomRow(idx)}
+                                    style={{ background: '#dc2626', color: '#fff', border: 'none', padding: '5px 9px', borderRadius: '4px', cursor: 'pointer' }}
+                                  >
+                                    ✕
+                                  </button>
+                                </td>
+                              </tr>
+                            )
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div style={{ background: '#ecfdf5', padding: '14px', borderRadius: '6px', border: '1px solid #6ee7b7', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                    <div>
+                      <span style={{ fontSize: '15px', marginRight: '16px' }}>
+                        ต้นทุนรวมต่อ 1 สูตร ({bomBatchYield || 1} หน่วย): <b>{bomCostSummary.totalBatchCost.toFixed(2)} บาท</b>
+                      </span>
+                      <span style={{ fontSize: '17px', color: '#065f46', fontWeight: 'bold' }}>
+                        | ต้นทุนเฉลี่ยต่อ 1 หน่วยสินค้า: {bomCostSummary.costPerUnit.toFixed(2)} บาท
+                      </span>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingBom}
+                      style={{ background: '#b45309', color: '#fff', border: 'none', padding: '10px 22px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' }}
+                    >
+                      {savingBom ? 'กำลังบันทึก...' : '💾 บันทึกสูตร BOM'}
+                    </button>
+                  </div>
+                </>
+              )}
+            </form>
+          </div>
+
+          {/* ส่วนที่ 2: คลังวัตถุดิบ (Materials Master) */}
+          <div style={{ background: '#f8fafc', padding: '18px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+            <h3 style={{ marginTop: 0, color: '#1e293b' }}>
+              {isEditingMaterial ? `✏️ แก้ไขวัตถุดิบ: ${materialForm.name}` : '🌾 รายการวัตถุดิบ & บรรจุภัณฑ์ (Materials)'}
+            </h3>
+
+            <form onSubmit={handleSaveMaterial} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px', marginBottom: '18px' }}>
+              <div>
+                <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>ชื่อวัตถุดิบ *</label>
+                <input
+                  type="text"
+                  value={materialForm.name}
+                  onChange={(e) => setMaterialForm({ ...materialForm, name: e.target.value })}
+                  placeholder="เช่น นมสด, โยเกิร์ต"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>หน่วยนับ *</label>
+                <input
+                  type="text"
+                  value={materialForm.unit}
+                  onChange={(e) => setMaterialForm({ ...materialForm, unit: e.target.value })}
+                  placeholder="เช่น กรัม, cc, ลิตร, ใบ"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>ราคาที่ซื้อ (บาท) *</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={materialForm.purchase_price}
+                  onChange={(e) => setMaterialForm({ ...materialForm, purchase_price: e.target.value })}
+                  placeholder="เช่น 100"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>ปริมาณที่ซื้อ *</label>
+                <input
+                  type="number"
+                  min="0.0001"
+                  step="any"
+                  value={materialForm.purchase_qty}
+                  onChange={(e) => setMaterialForm({ ...materialForm, purchase_qty: e.target.value })}
+                  placeholder="เช่น 1000"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>รหัสบัญชี</label>
+                <select
+                  value={materialForm.account_code}
+                  onChange={(e) => setMaterialForm({ ...materialForm, account_code: e.target.value })}
+                  style={{
+                    width: '100%',
+                    padding: '8px',
+                    boxSizing: 'border-box',
+                    backgroundColor: '#ffffff',
+                    color: '#111111'
+                  }}
+                >
+                  <option value="5101" style={{ color: '#111111', backgroundColor: '#ffffff' }}>
+                    5101 - วัตถุดิบ
+                  </option>
+                  <option value="5102" style={{ color: '#111111', backgroundColor: '#ffffff' }}>
+                    5102 - บรรจุภัณฑ์/วัสดุสิ้นเปลือง
+                  </option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>หมายเหตุ</label>
+                <input
+                  type="text"
+                  value={materialForm.notes}
+                  onChange={(e) => setMaterialForm({ ...materialForm, notes: e.target.value })}
+                  placeholder="รายละเอียดเพิ่มเติม"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
+                <button
+                  type="submit"
+                  disabled={savingMaterial}
+                  style={{ background: isEditingMaterial ? '#ea580c' : '#0f766e', color: '#fff', border: 'none', padding: '9px 14px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold', flex: 1 }}
+                >
+                  {savingMaterial ? 'กำลังบันทึก...' : isEditingMaterial ? '💾 บันทึก' : '➕ เพิ่มวัตถุดิบ'}
+                </button>
+                {isEditingMaterial && (
+                  <button
+                    type="button"
+                    onClick={resetMaterialForm}
+                    style={{ background: '#64748b', color: '#fff', border: 'none', padding: '9px 10px', borderRadius: '5px', cursor: 'pointer' }}
+                  >
+                    ยกเลิก
+                  </button>
+                )}
+              </div>
+            </form>
+
+            <div style={{ overflowX: 'auto' }}>
+              <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
+                <thead>
+                  <tr style={{ background: '#e2e8f0' }}>
+                    <th>ID</th>
+                    <th>ชื่อวัตถุดิบ</th>
+                    <th>หน่วย</th>
+                    <th>ราคาซื้อ</th>
+                    <th>ปริมาณซื้อ</th>
+                    <th>ต้นทุน/หน่วย</th>
+                    <th>รหัสบัญชี</th>
+                    <th>หมายเหตุ</th>
+                    <th style={{ width: '90px' }}>จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {materials.length === 0 ? (
+                    <tr><td colSpan="9" style={{ textAlign: 'center', padding: '14px' }}>ยังไม่มีรายการวัตถุดิบ</td></tr>
+                  ) : (
+                    materials.map((m) => (
+                      <tr key={m.id}>
+                        <td style={{ textAlign: 'center' }}>{m.id}</td>
+                        <td style={{ fontWeight: 'bold' }}>{m.name}</td>
+                        <td style={{ textAlign: 'center' }}>{m.unit}</td>
+                        <td style={{ textAlign: 'right' }}>{Number(m.purchase_price).toLocaleString()}</td>
+                        <td style={{ textAlign: 'right' }}>{Number(m.purchase_qty).toLocaleString()}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 'bold', color: '#0f766e' }}>
+                          {Number(m.unit_cost).toFixed(4)}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>{m.account_code || '-'}</td>
+                        <td style={{ fontSize: '13px', color: '#555' }}>{m.notes || '-'}</td>
+                        <td style={{ textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectEditMaterial(m)}
+                            style={{ background: '#f59e0b', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                          >
+                            แก้ไข
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
