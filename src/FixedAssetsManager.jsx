@@ -38,10 +38,22 @@ const EMPTY_ASSET_FORM = {
   note: ''
 }
 
+function isAssetCategoryExpense(exp) {
+  if (!exp) return false
+  if (exp.asset_id) return false
+  const code = String(exp.account_code || '').trim()
+  const cat = String(exp.category || '').trim()
+  return code.startsWith('1') || cat.startsWith('1')
+}
+
 export default function FixedAssetsManager() {
   const [subTab, setSubTab] = useState('assets') // 'assets' | 'maintenance'
   const [assets, setAssets] = useState([])
   const [maintenanceLogs, setMaintenanceLogs] = useState([])
+  const [unlinkedAssetExpenses, setUnlinkedAssetExpenses] = useState([])
+  const [showExpensePicker, setShowExpensePicker] = useState(false)
+  const [selectedExpenseIds, setSelectedExpenseIds] = useState([])
+
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState(null)
@@ -71,7 +83,7 @@ export default function FixedAssetsManager() {
   async function fetchAllData() {
     setLoading(true)
     try {
-      const [assetRes, logRes] = await Promise.all([
+      const [assetRes, logRes, expRes] = await Promise.all([
         supabase
           .from('fixed_assets')
           .select('*')
@@ -82,15 +94,30 @@ export default function FixedAssetsManager() {
           .select('*')
           .order('log_date', { ascending: false })
           .order('created_at', { ascending: false })
+          .limit(300),
+        supabase
+          .from('expenses')
+          .select('*')
+          .is('asset_id', null)
+          .order('slip_date', { ascending: false, nullsFirst: false })
+          .order('created_at', { ascending: false })
           .limit(300)
       ])
 
       if (assetRes.error) throw assetRes.error
       if (logRes.error) throw logRes.error
+      if (expRes.error) throw expRes.error
 
       const loadedAssets = assetRes.data || []
+      const filteredAssetExp = (expRes.data || []).filter(isAssetCategoryExpense)
+
       setAssets(loadedAssets)
       setMaintenanceLogs(logRes.data || [])
+      setUnlinkedAssetExpenses(filteredAssetExp)
+
+      setSelectedExpenseIds(prev =>
+        prev.filter(id => filteredAssetExp.some(exp => exp.id === id))
+      )
 
       if (loadedAssets.length > 0 && !selectedAssetId) {
         setSelectedAssetId(loadedAssets[0].id)
@@ -106,6 +133,48 @@ export default function FixedAssetsManager() {
   useEffect(() => {
     fetchAllData()
   }, [])
+
+  const selectedExpensesTotal = useMemo(() => {
+    if (selectedExpenseIds.length === 0) return 0
+    return unlinkedAssetExpenses
+      .filter(exp => selectedExpenseIds.includes(exp.id))
+      .reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0)
+  }, [unlinkedAssetExpenses, selectedExpenseIds])
+
+  function toggleSelectExpense(expenseId) {
+    setSelectedExpenseIds(prev => {
+      const exists = prev.includes(expenseId)
+      const nextIds = exists ? prev.filter(id => id !== expenseId) : [...prev, expenseId]
+      const nextSum = unlinkedAssetExpenses
+        .filter(exp => nextIds.includes(exp.id))
+        .reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0)
+
+      if (!isEditingAsset) {
+        setAssetForm(form => ({
+          ...form,
+          initial_cost: nextIds.length > 0 ? String(nextSum) : ''
+        }))
+      }
+      return nextIds
+    })
+  }
+
+  function handleApplySelectedExpensesToCost() {
+    if (selectedExpenseIds.length === 0) {
+      showToast('error', 'กรุณาเลือกรายจ่ายอย่างน้อย 1 รายการก่อนครับ')
+      return
+    }
+    const baseCost = isEditingAsset ? (Number(assetForm.initial_cost) || 0) : 0
+    const updatedCost = isEditingAsset ? baseCost + selectedExpensesTotal : selectedExpensesTotal
+    setAssetForm(prev => ({
+      ...prev,
+      initial_cost: String(updatedCost)
+    }))
+    showToast(
+      'success',
+      `รวมยอดรายจ่ายที่เลือก (${formatMoney(selectedExpensesTotal)} บาท) ลงช่องมูลค่าตั้งต้นแล้วครับ`
+    )
+  }
 
   // Straight-line depreciation helper
   function calcAssetValuation(asset) {
@@ -216,6 +285,7 @@ export default function FixedAssetsManager() {
 
   function handleSelectEditAsset(asset) {
     setIsEditingAsset(true)
+    setSelectedExpenseIds([])
     setAssetForm({
       id: asset.id,
       asset_code: asset.asset_code || '',
@@ -237,6 +307,7 @@ export default function FixedAssetsManager() {
 
   function handleResetAssetForm() {
     setIsEditingAsset(false)
+    setSelectedExpenseIds([])
     setAssetForm(EMPTY_ASSET_FORM)
   }
 
@@ -249,13 +320,19 @@ export default function FixedAssetsManager() {
 
     setSaving(true)
     try {
+      const manualCost = Number(assetForm.initial_cost) || 0
+      const finalInitialCost =
+        selectedExpenseIds.length > 0
+          ? (isEditingAsset ? manualCost + selectedExpensesTotal : selectedExpensesTotal)
+          : manualCost
+
       const payload = {
         asset_code: assetForm.asset_code.trim(),
         name: assetForm.name.trim(),
         category: assetForm.category,
         location_zone: assetForm.location_zone.trim() || null,
         acquired_date: assetForm.acquired_date || null,
-        initial_cost: Number(assetForm.initial_cost) || 0,
+        initial_cost: finalInitialCost,
         useful_life_years: assetForm.is_depreciable ? Number(assetForm.useful_life_years) || 0 : 0,
         salvage_value: assetForm.is_depreciable ? Number(assetForm.salvage_value) || 0 : 0,
         is_depreciable: Boolean(assetForm.is_depreciable),
@@ -265,27 +342,44 @@ export default function FixedAssetsManager() {
         updated_at: new Date().toISOString()
       }
 
+      let savedAssetId = assetForm.id
+
       if (isEditingAsset && assetForm.id) {
         const { error } = await supabase
           .from('fixed_assets')
           .update(payload)
           .eq('id', assetForm.id)
         if (error) throw error
-        showToast('success', `✅ อัปเดตสินทรัพย์ "${payload.name}" เรียบร้อยแล้วครับ`)
       } else {
         const { data, error } = await supabase
           .from('fixed_assets')
           .insert([payload])
           .select()
         if (error) throw error
-        if (data && data[0] && !selectedAssetId) {
-          setSelectedAssetId(data[0].id)
+        savedAssetId = data?.[0]?.id
+        if (savedAssetId && !selectedAssetId) {
+          setSelectedAssetId(savedAssetId)
         }
-        showToast('success', `✅ เพิ่มสินทรัพย์ใหม่ "${payload.name}" เรียบร้อยแล้วครับ`)
       }
 
+      if (savedAssetId && selectedExpenseIds.length > 0) {
+        const { error: linkError } = await supabase
+          .from('expenses')
+          .update({ asset_id: savedAssetId })
+          .in('id', selectedExpenseIds)
+        if (linkError) throw linkError
+      }
+
+      const linkedCount = selectedExpenseIds.length
       handleResetAssetForm()
       await fetchAllData()
+
+      showToast(
+        'success',
+        linkedCount > 0
+          ? `✅ บันทึกสินทรัพย์ "${payload.name}" (มูลค่าตั้งต้น ${formatMoney(finalInitialCost)} บาท) และผูก ${linkedCount} รายการรายจ่ายเรียบร้อยแล้วครับ`
+          : `✅ บันทึกสินทรัพย์ "${payload.name}" เรียบร้อยแล้วครับ`
+      )
     } catch (err) {
       console.error('Error saving asset:', err)
       showToast('error', `บันทึกสินทรัพย์ไม่สำเร็จ: ${err.message}`)
@@ -511,9 +605,128 @@ export default function FixedAssetsManager() {
         <>
           {/* Add / Edit Asset Form */}
           <form onSubmit={handleSaveAsset} style={cardStyle}>
-            <h3 style={{ marginTop: 0, marginBottom: '12px' }}>
-              {isEditingAsset ? `✏️ แก้ไขสินทรัพย์: ${assetForm.asset_code}` : '➕ เพิ่มรายการสินทรัพย์ถาวร'}
-            </h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0 }}>
+                {isEditingAsset ? `✏️ แก้ไขสินทรัพย์: ${assetForm.asset_code}` : '➕ เพิ่มรายการสินทรัพย์ถาวร'}
+              </h3>
+
+              <button
+                type="button"
+                onClick={() => setShowExpensePicker(prev => !prev)}
+                style={{
+                  background: showExpensePicker ? '#475569' : '#0284c7',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '6px',
+                  padding: '7px 14px',
+                  fontWeight: 'bold',
+                  fontSize: '13px',
+                  cursor: 'pointer'
+                }}
+              >
+                {showExpensePicker
+                  ? '✖ ซ่อนรายการรายจ่าย'
+                  : `🧾 รายจ่าย (${unlinkedAssetExpenses.length} รายการรอผูก)`}
+              </button>
+            </div>
+
+            {/* Unlinked Asset Expenses Picker */}
+            {showExpensePicker && (
+              <div
+                style={{
+                  background: '#f0f9ff',
+                  border: '1px solid #7dd3fc',
+                  borderRadius: '8px',
+                  padding: '12px',
+                  marginBottom: '14px'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                  <div>
+                    <div style={{ fontWeight: 'bold', color: '#0369a1', fontSize: '14px' }}>
+                      เลือกรายจ่ายหมวดสินทรัพย์ที่ยังไม่มี asset_id เพื่อรวมเป็นมูลค่าตั้งต้น
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#334155' }}>
+                      เลือกแล้ว <b>{selectedExpenseIds.length}</b> รายการ | ยอดรวม: <b style={{ color: '#0f766e' }}>{formatMoney(selectedExpensesTotal)} บาท</b>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleApplySelectedExpensesToCost}
+                    disabled={selectedExpenseIds.length === 0}
+                    style={{
+                      background: selectedExpenseIds.length > 0 ? '#0f766e' : '#cbd5e1',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: '6px',
+                      padding: '6px 12px',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                      cursor: selectedExpenseIds.length > 0 ? 'pointer' : 'not-allowed'
+                    }}
+                  >
+                    เติมยอดรวมลงมูลค่าตั้งต้น
+                  </button>
+                </div>
+
+                {unlinkedAssetExpenses.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '12px', color: '#64748b', fontSize: '13px', background: '#ffffff', borderRadius: '6px' }}>
+                    ไม่มีรายจ่ายหมวดสินทรัพย์ที่ยังไม่มี asset_id ครับ
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto', maxHeight: '240px', overflowY: 'auto', background: '#ffffff', borderRadius: '6px', border: '1px solid #bae6fd' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                      <thead>
+                        <tr>
+                          <th style={{ ...thStyle, width: '42px', textAlign: 'center', background: '#e0f2fe' }}>เลือก</th>
+                          <th style={{ ...thStyle, textAlign: 'center', width: '105px', background: '#e0f2fe' }}>วันที่</th>
+                          <th style={{ ...thStyle, textAlign: 'left', background: '#e0f2fe' }}>รายการ / ผู้รับ</th>
+                          <th style={{ ...thStyle, textAlign: 'center', width: '130px', background: '#e0f2fe' }}>รหัสบัญชี</th>
+                          <th style={{ ...thStyle, textAlign: 'right', width: '120px', background: '#e0f2fe' }}>ยอดเงิน (บ.)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {unlinkedAssetExpenses.map(exp => {
+                          const checked = selectedExpenseIds.includes(exp.id)
+                          return (
+                            <tr
+                              key={exp.id}
+                              onClick={() => toggleSelectExpense(exp.id)}
+                              style={{
+                                background: checked ? '#ecfeff' : '#ffffff',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <td style={{ ...tdStyle, textAlign: 'center' }} onClick={e => e.stopPropagation()}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleSelectExpense(exp.id)}
+                                />
+                              </td>
+                              <td style={{ ...tdStyle, textAlign: 'center' }}>{exp.slip_date || '-'}</td>
+                              <td style={tdStyle}>
+                                <div style={{ fontWeight: 'bold' }}>{exp.memo || '-'}</div>
+                                <div style={{ fontSize: '11px', color: '#64748b' }}>
+                                  ผู้รับ: {exp.receiver_name || '-'} {exp.notes ? `• ${exp.notes}` : ''}
+                                </div>
+                              </td>
+                              <td style={{ ...tdStyle, textAlign: 'center' }}>
+                                {exp.account_code || exp.category || '-'}
+                              </td>
+                              <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 'bold', color: '#0f766e' }}>
+                                {formatMoney(exp.amount)}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', marginBottom: '10px' }}>
               <div>
@@ -571,7 +784,14 @@ export default function FixedAssetsManager() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>มูลค่าตั้งต้น / ทุน (บาท) *</label>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>
+                  มูลค่าตั้งต้น / ทุน (บาท) *
+                  {selectedExpenseIds.length > 0 && (
+                    <span style={{ color: '#0f766e', marginLeft: '4px' }}>
+                      (+{formatMoney(selectedExpensesTotal)})
+                    </span>
+                  )}
+                </label>
                 <input
                   type="number"
                   min="0"
