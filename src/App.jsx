@@ -21,6 +21,21 @@ function getOrderDateInputValue(order) {
   return new Date(parsed.getTime() - offsetMs).toISOString().slice(0, 10)
 }
 
+function formatIsoDateThai(dateStr) {
+  if (!dateStr) return '-'
+  const parts = String(dateStr).slice(0, 10).split('-')
+  if (parts.length !== 3) return String(dateStr)
+  const [y, m, d] = parts.map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  if (Number.isNaN(dt.getTime())) return String(dateStr)
+  return dt.toLocaleDateString('th-TH', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC'
+  })
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('order')
 
@@ -70,6 +85,7 @@ export default function App() {
   const [cashReconcileNote, setCashReconcileNote] = useState('')
   const [savingCashReconcile, setSavingCashReconcile] = useState(false)
   const [reconcileRecords, setReconcileRecords] = useState([])
+  const [showReconcileHistory, setShowReconcileHistory] = useState(true)
 
   const [editingOrder, setEditingOrder] = useState(null)
   const [editOrderCustomer, setEditOrderCustomer] = useState('')
@@ -775,6 +791,18 @@ export default function App() {
   const hasTypedActualCash = actualCashCounted.trim() !== '' && !Number.isNaN(Number(actualCashCounted))
   const actualCashNum = hasTypedActualCash ? Number(actualCashCounted) : 0
   const cashDifference = actualCashNum - paymentBreakdown.cashTotal
+
+  function handleLoadReconcileRow(rec) {
+    if (!rec) return
+    setShowAllHistoryDates(false)
+    if (rec.reconcile_date) {
+      setHistoryDateFrom(rec.reconcile_date)
+      setHistoryDateTo(rec.reconcile_date)
+    }
+    setActualCashCounted(rec.actual_cash_amount != null ? String(rec.actual_cash_amount) : '')
+    setCashReconcileNote(rec.note || '')
+    setMessage(`📌 โหลดข้อมูลปิดยอดวันที่ ${formatIsoDateThai(rec.reconcile_date)} ขึ้นมาตรวจสอบแล้วครับ`)
+  }
 
   async function handleSaveCashReconciliation() {
     if (!hasTypedActualCash) {
@@ -2501,6 +2529,121 @@ export default function App() {
                       >
                         {savingCashReconcile ? 'กำลังบันทึก...' : '💾 บันทึกผลปิดยอดเงินสด'}
                       </button>
+                    </div>
+
+                    {/* ตารางประวัติการปิดยอดเงินสดย้อนหลัง */}
+                    <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px dashed #fcd34d' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                        <div style={{ fontWeight: 'bold', color: '#78350f', fontSize: '14px' }}>
+                          📋 ประวัติการปิดยอดเงินสดย้อนหลัง ({reconcileRecords.length} รายการล่าสุด)
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowReconcileHistory(prev => !prev)}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '5px',
+                            border: '1px solid #d97706',
+                            background: '#ffffff',
+                            color: '#92400e',
+                            fontSize: '12px',
+                            fontWeight: 'bold',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {showReconcileHistory ? 'ซ่อนประวัติ' : 'แสดงประวัติ'}
+                        </button>
+                      </div>
+
+                      {showReconcileHistory && (
+                        <div style={{ overflowX: 'auto' }}>
+                          <table border="1" cellPadding="7" style={{ width: '100%', borderCollapse: 'collapse', background: '#ffffff', fontSize: '13px' }}>
+                            <thead>
+                              <tr style={{ background: '#fef3c7', color: '#78350f' }}>
+                                <th>วันที่ปิดยอด</th>
+                                <th>เงินสดในระบบ</th>
+                                <th>นับได้จริง</th>
+                                <th>ผลต่าง (ขาด/เกิน)</th>
+                                <th>หมายเหตุ</th>
+                                <th style={{ width: '95px' }}>เปิดดู</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {reconcileRecords.length === 0 ? (
+                                <tr>
+                                  <td colSpan="6" style={{ textAlign: 'center', padding: '12px', color: '#64748b' }}>
+                                    ยังไม่มีประวัติการบันทึกปิดยอดเงินสดในระบบ
+                                  </td>
+                                </tr>
+                              ) : (
+                                reconcileRecords.map((rec) => {
+                                  const diff = Number(rec.difference_amount) || 0
+                                  const sysCash = Number(rec.system_cash_amount) || 0
+                                  const actCash = Number(rec.actual_cash_amount) || 0
+                                  const isSelected = !showAllHistoryDates && historyDateFrom === rec.reconcile_date
+
+                                  return (
+                                    <tr
+                                      key={rec.id || rec.reconcile_date}
+                                      style={{
+                                        background: isSelected
+                                          ? '#fff7ed'
+                                          : diff !== 0
+                                          ? '#fffafa'
+                                          : '#ffffff'
+                                      }}
+                                    >
+                                      <td style={{ fontWeight: 'bold', whiteSpace: 'nowrap' }}>
+                                        {formatIsoDateThai(rec.reconcile_date)}
+                                      </td>
+                                      <td style={{ textAlign: 'right' }}>
+                                        {sysCash.toLocaleString()}
+                                      </td>
+                                      <td style={{ textAlign: 'right', fontWeight: 'bold' }}>
+                                        {actCash.toLocaleString()}
+                                      </td>
+                                      <td
+                                        style={{
+                                          textAlign: 'right',
+                                          fontWeight: 'bold',
+                                          color: diff === 0 ? '#15803d' : diff < 0 ? '#b91c1c' : '#b45309'
+                                        }}
+                                      >
+                                        {diff === 0
+                                          ? '✅ 0'
+                                          : diff < 0
+                                          ? `⚠️ ขาด ${Math.abs(diff).toLocaleString()}`
+                                          : `⚠️ เกิน +${diff.toLocaleString()}`}
+                                      </td>
+                                      <td style={{ color: '#334155' }}>
+                                        {rec.note || <span style={{ color: '#94a3b8' }}>-</span>}
+                                      </td>
+                                      <td style={{ textAlign: 'center' }}>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleLoadReconcileRow(rec)}
+                                          style={{
+                                            background: '#0284c7',
+                                            color: '#ffffff',
+                                            border: 'none',
+                                            padding: '4px 9px',
+                                            borderRadius: '4px',
+                                            cursor: 'pointer',
+                                            fontWeight: 'bold',
+                                            fontSize: '12px'
+                                          }}
+                                        >
+                                          เลือกวัน
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  )
+                                })
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </>
