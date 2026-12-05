@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SYS Claim - Login & User Management</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      margin: 0;
+      padding: 16px;
+      background: #f1f5f9;
+      color: #1e293b;
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .topbar h2 {
+      margin: 0;
+      font-size: 20px;
+      color: #0f172a;
+    }
+    .topbar small {
+      color: #64748b;
+      font-size: 13px;
+      display: block;
+    }
+    .user-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #fff;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+      font-size: 13px;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 20px;
+      margin-bottom: 16px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+    .login-card {
+      max-width: 420px;
+      margin: 24px auto;
+    }
+    .hidden { display: none !important; }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 100px 1fr 1.3fr 1fr;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .field label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 5px;
+      color: #334155;
+    }
+    input[type="text"], input[type="password"], input[type="number"], input[type="search"] {
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      font-size: 14px;
+      background: #fff;
+      color: #0f172a;
+    }
+    input:disabled {
+      background: #f8fafc;
+      color: #64748b;
+    }
+    input:focus {
+      outline: none;
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+
+    .role-box {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .role-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #f8fafc;
+      font-size: 13px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .role-chip input {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    button {
+      padding: 9px 16px;
+      border: none;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 600;
+      transition: opacity 0.15s;
+    }
+    button:active { opacity: 0.85; }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-secondary { background: #64748b; color: #fff; }
+    .btn-sm { padding: 6px 12px; font-size: 13px; }
+
+    .list-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .list-header h3 { margin: 0; font-size: 17px; }
+    .search-box { width: 240px; }
+
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      min-width: 560px;
+    }
+    th, td {
+      border-bottom: 1px solid #e2e8f0;
+      padding: 10px 12px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    tr:last-child td { border-bottom: none; }
+    th {
+      background: #f8fafc;
+      font-weight: 600;
+      color: #475569;
+      font-size: 13px;
+    }
+    .badge {
+      display: inline-block;
+      background: #e0e7ff;
+      color: #1e40af;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      margin-right: 4px;
+    }
+    .status-active { color: #15803d; font-weight: 600; }
+    .status-inactive { color: #b91c1c; font-weight: 600; }
+
+    .msg {
+      padding: 11px 14px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .msg-err { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+    .msg-ok { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+
+    @media (max-width: 640px) {
+      body { padding: 12px; }
+      .card { padding: 16px; }
+      .form-grid { grid-template-columns: 1fr; gap: 10px; }
+      .btn-group button { width: 100%; }
+      .search-box { width: 100%; }
+      .user-bar { width: 100%; justify-content: space-between; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div>
+        <h2>SYS Claim — User & Role</h2>
+        <small>ฐานข้อมูลทดสอบ: SYS_Claim_Dev</small>
+      </div>
+      <div id="userBar" class="user-bar hidden">
+        <span id="currentUserText" style="font-weight:600;"></span>
+        <button class="btn-secondary btn-sm" onclick="logout()">ออกจากระบบ</button>
+      </div>
+    </div>
+
+    <div id="alertBox" class="msg hidden"></div>
+
+    <!-- หน้า Login -->
+    <div id="loginCard" class="card login-card">
+      <h3 style="margin-top:0; margin-bottom:14px;">เข้าสู่ระบบ</h3>
+      <div class="field" style="margin-bottom:12px;">
+        <label for="loginUsername">Username</label>
+        <input id="loginUsername" type="text" value="admin" autocomplete="username" />
+      </div>
+      <div class="field" style="margin-bottom:16px;">
+        <label for="loginPassword">Password</label>
+        <input id="loginPassword" type="password" value="1234" autocomplete="current-password"
+               onkeydown="if(event.key==='Enter') login()" />
+      </div>
+      <button class="btn-primary" style="width:100%;" onclick="login()">Login</button>
+      <p style="font-size:12px; color:#64748b; margin-top:12px; margin-bottom:0; text-align:center;">
+        บัญชีเริ่มต้น: <b>admin</b> / รหัสผ่าน: <b>1234</b>
+      </p>
+    </div>
+
+    <!-- หน้าจัดการ User & Role -->
+    <div id="manageCard" class="card hidden">
+      <h3 style="margin-top:0; margin-bottom:14px;" id="formTitle">เพิ่มผู้ใช้งานใหม่</h3>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="userId">Id (ตัวเลข)</label>
+          <input id="userId" type="number" placeholder="เช่น 2" />
+        </div>
+        <div class="field">
+          <label for="username">Username</label>
+          <input id="username" type="text" placeholder="เช่น staff01" />
+        </div>
+        <div class="field">
+          <label for="fullName">ชื่อ-นามสกุล</label>
+          <input id="fullName" type="text" placeholder="เช่น สมชาย ใจดี" />
+        </div>
+        <div class="field">
+          <label id="passwordLabel" for="password">Password</label>
+          <input id="password" type="password" placeholder="รหัสผ่าน" />
+        </div>
+      </div>
+
+      <div style="margin-bottom:12px;">
+        <label style="display:block; font-size:13px; font-weight:600; margin-bottom:6px; color:#334155;">
+          กำหนด Role (เลือกได้มากกว่า 1)
+        </label>
+        <div id="rolesCheckboxList" class="role-box"></div>
+      </div>
+
+      <div style="margin-bottom:16px;">
+        <label class="role-chip" style="background:#fff;">
+          <input id="isActive" type="checkbox" checked />
+          <span>เปิดใช้งานบัญชี (Active)</span>
+        </label>
+      </div>
+
+      <div class="btn-group">
+        <button class="btn-primary" onclick="saveUser()">บันทึกผู้ใช้งาน</button>
+        <button class="btn-secondary" onclick="resetForm()">ล้างฟอร์ม / โหมดเพิ่มใหม่</button>
+      </div>
+
+      <hr style="margin:22px 0; border:none; border-top:1px solid #e2e8f0;" />
+
+      <div class="list-header">
+        <h3>รายชื่อผู้ใช้งาน (<span id="userCount">0</span>)</h3>
+        <input id="searchInput" class="search-box" type="search" placeholder="ค้นหา Username หรือชื่อ..."
+               oninput="renderUsersTable()" />
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:60px;">Id</th>
+              <th>Username</th>
+              <th>ชื่อ-นามสกุล</th>
+              <th>Roles</th>
+              <th style="width:90px;">สถานะ</th>
+              <th style="width:90px;">จัดการ</th>
+            </tr>
+          </thead>
+          <tbody id="usersTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let allRoles = [];
+    let allUsers = [];
+    let editingUserId = null;
+
+    function showAlert(message, isError = false) {
+      const box = document.getElementById("alertBox");
+      box.textContent = message;
+      box.className = "msg " + (isError ? "msg-err" : "msg-ok");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function clearAlert() {
+      const box = document.getElementById("alertBox");
+      box.className = "msg hidden";
+      box.textContent = "";
+    }
+
+    async function checkAuth() {
+      const res = await fetch("/api/me");
+      const data = await res.json();
+      if (data.isAuthenticated) {
+        await enterApp(data.user);
+      } else {
+        showLogin();
+      }
+    }
+
+    function showLogin() {
+      document.getElementById("userBar").classList.add("hidden");
+      document.getElementById("loginCard").classList.remove("hidden");
+      document.getElementById("manageCard").classList.add("hidden");
+    }
+
+    async function enterApp(user) {
+      document.getElementById("userBar").classList.remove("hidden");
+      const roleText = (user.roles || []).map(r => r.roleCode).join(", ");
+      document.getElementById("currentUserText").textContent = `${user.fullName} (${user.username}) [${roleText}]`;
+      document.getElementById("loginCard").classList.add("hidden");
+      document.getElementById("manageCard").classList.remove("hidden");
+      await loadRolesAndUsers();
+      resetForm();
+    }
+
+    async function login() {
+      clearAlert();
+      const username = document.getElementById("loginUsername").value;
+      const password = document.getElementById("loginPassword").value;
+
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showAlert(body.message || "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง", true);
+        return;
+      }
+
+      showAlert(body.message || "เข้าสู่ระบบสำเร็จ");
+      await enterApp(body.user);
+    }
+
+    async function logout() {
+      await fetch("/api/logout", { method: "POST" });
+      clearAlert();
+      showLogin();
+    }
+
+    async function loadRolesAndUsers() {
+      const [rolesRes, usersRes] = await Promise.all([
+        fetch("/api/roles"),
+        fetch("/api/users")
+      ]);
+
+      if (rolesRes.status === 401 || usersRes.status === 401) {
+        showLogin();
+        return;
+      }
+
+      allRoles = await rolesRes.json();
+      allUsers = await usersRes.json();
+
+      renderRoleCheckboxes([]);
+      renderUsersTable();
+    }
+
+    function renderRoleCheckboxes(selectedRoleIds) {
+      const container = document.getElementById("rolesCheckboxList");
+      container.innerHTML = "";
+      allRoles.forEach(r => {
+        const checked = selectedRoleIds.includes(r.id) ? "checked" : "";
+        const label = document.createElement("label");
+        label.className = "role-chip";
+        label.innerHTML = `<input type="checkbox" class="role-cb" value="${r.id}" ${checked} /> <span><b>${r.roleCode}</b> (${r.roleName})</span>`;
+        container.appendChild(label);
+      });
+    }
+
+    function getSelectedRoleIds() {
+      return Array.from(document.querySelectorAll(".role-cb:checked")).map(cb => Number(cb.value));
+    }
+
+    function renderUsersTable() {
+      const keyword = (document.getElementById("searchInput").value || "").trim().toLowerCase();
+      const filtered = allUsers.filter(u =>
+        u.username.toLowerCase().includes(keyword) ||
+        u.fullName.toLowerCase().includes(keyword)
+      );
+
+      document.getElementById("userCount").textContent = filtered.length;
+      const tbody = document.getElementById("usersTableBody");
+      tbody.innerHTML = "";
+
+      filtered.forEach(u => {
+        const badges = (u.roles || []).map(r => `<span class="badge">${r.roleCode}</span>`).join("");
+        const statusHtml = u.isActive
+          ? `<span class="status-active">Active</span>`
+          : `<span class="status-inactive">Inactive</span>`;
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${u.id}</td>
+          <td><b>${u.username}</b></td>
+          <td>${u.fullName}</td>
+          <td>${badges || "-"}</td>
+          <td>${statusHtml}</td>
+          <td><button class="btn-secondary btn-sm" onclick="startEdit(${u.id})">แก้ไข</button></td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function startEdit(id) {
+      clearAlert();
+      const user = allUsers.find(x => x.id === id);
+      if (!user) return;
+
+      editingUserId = user.id;
+      document.getElementById("formTitle").textContent = `แก้ไขผู้ใช้งาน (Id: ${user.id})`;
+      document.getElementById("userId").value = user.id;
+      document.getElementById("userId").disabled = true;
+      document.getElementById("username").value = user.username;
+      document.getElementById("username").disabled = true;
+      document.getElementById("fullName").value = user.fullName;
+      document.getElementById("password").value = "";
+      document.getElementById("passwordLabel").textContent = "Password (เว้นว่างหากไม่เปลี่ยน)";
+      document.getElementById("isActive").checked = user.isActive;
+
+      renderRoleCheckboxes((user.roles || []).map(r => r.id));
+      document.getElementById("manageCard").scrollIntoView({ behavior: "smooth" });
+    }
+
+    function resetForm() {
+      editingUserId = null;
+      document.getElementById("formTitle").textContent = "เพิ่มผู้ใช้งานใหม่";
+      const nextId = allUsers.length > 0 ? Math.max(...allUsers.map(u => u.id)) + 1 : 2;
+      document.getElementById("userId").value = nextId;
+      document.getElementById("userId").disabled = false;
+      document.getElementById("username").value = "";
+      document.getElementById("username").disabled = false;
+      document.getElementById("fullName").value = "";
+      document.getElementById("password").value = "";
+      document.getElementById("passwordLabel").textContent = "Password";
+      document.getElementById("isActive").checked = true;
+      renderRoleCheckboxes([]);
+    }
+
+    async function saveUser() {
+      clearAlert();
+      const payload = {
+        id: Number(document.getElementById("userId").value),
+        username: document.getElementById("username").value,
+        fullName: document.getElementById("fullName").value,
+        password: document.getElementById("password").value || null,
+        isActive: document.getElementById("isActive").checked,
+        roleIds: getSelectedRoleIds()
+      };
+
+      const isEdit = editingUserId !== null;
+      const url = isEdit ? `/api/users/${editingUserId}` : "/api/users";
+      const method = isEdit ? "PUT" : "POST";
+
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showAlert(body.message || "บันทึกข้อมูลไม่สำเร็จ", true);
+        return;
+      }
+
+      showAlert(body.message || "บันทึกข้อมูลเรียบร้อยแล้ว");
+      await loadRolesAndUsers();
+      resetForm();
+    }
+
+    checkAuth();
+  </script>
+</body>
+</html>

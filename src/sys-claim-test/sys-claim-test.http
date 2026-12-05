@@ -1,0 +1,6 @@
+@sys_claim_test_HostAddress = http://localhost:5042
+
+GET {{sys_claim_test_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

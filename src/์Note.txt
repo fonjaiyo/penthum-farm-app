@@ -1,0 +1,13 @@
+-- [2026-12-04] ลบรายการซ้ำ 111,500.00 (บ่อบาดาล 2025-04-11) ตามจ๋ายยืนยันว่า 120,000.00 ถูกต้องรายการเดียว
+
+SELECT id, slip_date, slip_time, amount, receiver_name, memo, source_filename, status
+FROM public.expenses
+WHERE slip_date = '2025-04-11'
+  AND amount = 111500.00
+  AND source_filename = 'รายจ่ายจากอัลบัมlinegroup - ชีต3.csv';
+
+-- เมื่อตรวจผล SELECT แล้วค่อยรันคำสั่งลบด้านล่าง:
+-- DELETE FROM public.expenses
+-- WHERE slip_date = '2025-04-11'
+--   AND amount = 111500.00
+--   AND source_filename = 'รายจ่ายจากอัลบัมlinegroup - ชีต3.csv';

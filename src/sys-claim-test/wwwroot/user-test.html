@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <title>SYSClaim Test - Login & UserList</title>
+  <style>
+    body { font-family: Tahoma, sans-serif; margin: 20px; background: #eef2f7; }
+    .box { background: #fff; border: 1px solid #cbd5e1; padding: 14px; margin-bottom: 14px; border-radius: 6px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    label { font-size: 13px; font-weight: bold; }
+    input, select, button { padding: 6px 10px; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; background: #fff; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px; text-align: left; font-size: 13px; }
+    th { background: #dbeafe; }
+    .status { margin-top: 8px; font-size: 13px; color: #0f766e; }
+  </style>
+</head>
+<body>
+  <h2>SYSClaim_Test — ทดสอบ Login และค้นหาผู้ใช้งาน</h2>
+
+  <div class="box">
+    <h3>1. เข้าสู่ระบบ (Login)</h3>
+    <div class="row">
+      <label>User Login:</label>
+      <input id="loginUser" value="admin" />
+      <label>Password:</label>
+      <input id="loginPass" type="password" value="Test@1234" />
+      <button onclick="doLogin()">เข้าระบบ</button>
+    </div>
+    <div id="loginStatus" class="status"></div>
+  </div>
+
+  <div class="box">
+    <h3>2. ค้นหา : ผู้ใช้งาน (UserList)</h3>
+    <div class="row">
+      <label>User Login:</label>
+      <input id="searchUser" placeholder="เช่น admin, user01" />
+      <label>ชื่อ - สกุล:</label>
+      <input id="searchName" placeholder="เช่น โย, อ้อม" />
+      <label>Department:</label>
+      <select id="searchDept">
+        <option value="">All</option>
+      </select>
+      <button onclick="loadUsers()">Search</button>
+      <button onclick="clearSearch()">Clear</button>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>User name</th>
+          <th>ชื่อ - สกุล</th>
+          <th>Department</th>
+          <th>Section</th>
+          <th>E-mail</th>
+          <th>ApproveCode</th>
+        </tr>
+      </thead>
+      <tbody id="userRows"></tbody>
+    </table>
+  </div>
+
+  <script>
+    async function initPage() {
+      const res = await fetch('/api/users/departments');
+      if (res.ok) {
+        const depts = await res.json();
+        const sel = document.getElementById('searchDept');
+        depts.forEach(d => {
+          const opt = document.createElement('option');
+          opt.value = d.deptID;
+          opt.textContent = d.deptName;
+          sel.appendChild(opt);
+        });
+      }
+      await loadUsers();
+    }
+
+    async function doLogin() {
+      const userName = document.getElementById('loginUser').value;
+      const password = document.getElementById('loginPass').value;
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userName, password })
+      });
+      const el = document.getElementById('loginStatus');
+      if (res.ok) {
+        const data = await res.json();
+        el.textContent = `เข้าสู่ระบบสำเร็จ: ${data.user.userName} (${data.user.fullName}) — ${data.user.sectionName}`;
+      } else {
+        el.textContent = 'เข้าสู่ระบบไม่สำเร็จ กรุณาตรวจสอบ User Login หรือ Password';
+      }
+    }
+
+    async function loadUsers() {
+      const params = new URLSearchParams();
+      const u = document.getElementById('searchUser').value.trim();
+      const n = document.getElementById('searchName').value.trim();
+      const d = document.getElementById('searchDept').value;
+      if (u) params.append('userLogin', u);
+      if (n) params.append('fullName', n);
+      if (d) params.append('deptId', d);
+
+      const res = await fetch('/api/users?' + params.toString());
+      const tbody = document.getElementById('userRows');
+      tbody.innerHTML = '';
+      if (!res.ok) return;
+
+      const rows = await res.json();
+      rows.forEach(r => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${r.userName}</td>
+          <td>${r.fullName}</td>
+          <td>${r.departmentName}</td>
+          <td>${r.sectionName}</td>
+          <td>${r.email}</td>
+          <td>${r.approveCode}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function clearSearch() {
+      document.getElementById('searchUser').value = '';
+      document.getElementById('searchName').value = '';
+      document.getElementById('searchDept').value = '';
+      loadUsers();
+    }
+
+    initPage();
+  </script>
+</body>
+</html>
