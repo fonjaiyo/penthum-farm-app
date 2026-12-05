@@ -31,6 +31,9 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
 
+  // ==========================================
+  // STATE: 1. บันทึกคำสั่งซื้อ (Create Order)
+  // ==========================================
   const [customerName, setCustomerName] = useState('')
   const [quantities, setQuantities] = useState({})
   const [discountAmount, setDiscountAmount] = useState('')
@@ -44,28 +47,48 @@ export default function App() {
   const [pendingOrderData, setPendingOrderData] = useState(null)
   const [completedOrderText, setCompletedOrderText] = useState('')
 
+  // ==========================================
+  // STATE: 2. เตรียมสินค้า (Prepare Goods)
+  // ==========================================
   const [shortageInputs, setShortageInputs] = useState({})
   const [prepareResult, setPrepareResult] = useState(null)
   const [confirmingPrepare, setConfirmingPrepare] = useState(false)
   const [shortageOrderIds, setShortageOrderIds] = useState([])
 
+  // ==========================================
+  // STATE: 3. จัดการคำสั่งซื้อ + กระทบยอดเงินสดปิดวัน
+  // ==========================================
   const todayStr = useMemo(() => getLocalTodayInputValue(), [])
   const [orderSearch, setOrderSearch] = useState('')
   const [showPackedHistory, setShowPackedHistory] = useState(false)
   const [historyDateFrom, setHistoryDateFrom] = useState(todayStr)
   const [historyDateTo, setHistoryDateTo] = useState(todayStr)
   const [showAllHistoryDates, setShowAllHistoryDates] = useState(false)
+  const [historyPaymentFilter, setHistoryPaymentFilter] = useState('all') // 'all' | 'cash' | 'transfer' | 'unassigned'
+
+  const [actualCashCounted, setActualCashCounted] = useState('')
+  const [cashReconcileNote, setCashReconcileNote] = useState('')
+  const [savingCashReconcile, setSavingCashReconcile] = useState(false)
+  const [reconcileRecords, setReconcileRecords] = useState([])
 
   const [editingOrder, setEditingOrder] = useState(null)
   const [editOrderCustomer, setEditOrderCustomer] = useState('')
   const [editOrderQuantities, setEditOrderQuantities] = useState({})
   const [editOrderDiscount, setEditOrderDiscount] = useState('')
   const [editOrderDiscountNote, setEditOrderDiscountNote] = useState('')
+  const [editOrderPaymentCash, setEditOrderPaymentCash] = useState(false)
+  const [editOrderPaymentTransfer, setEditOrderPaymentTransfer] = useState(false)
   const [savingEditOrder, setSavingEditOrder] = useState(false)
 
+  // ==========================================
+  // STATE: 4. บรรจุสินค้า & Packing List
+  // ==========================================
   const [packSearch, setPackSearch] = useState('')
   const [printingOrder, setPrintingOrder] = useState(null)
 
+  // ==========================================
+  // STATE: จัดการสินค้า (Product CRUD)
+  // ==========================================
   const [productSearch, setProductSearch] = useState('')
   const [showInactiveProducts, setShowInactiveProducts] = useState(false)
   const [isEditingProduct, setIsEditingProduct] = useState(false)
@@ -79,6 +102,9 @@ export default function App() {
     is_active: true
   })
 
+  // ==========================================
+  // STATE: จัดการลูกค้า (Customer CRUD)
+  // ==========================================
   const [customerSearch, setCustomerSearch] = useState('')
   const [showInactiveCustomers, setShowInactiveCustomers] = useState(false)
   const [isEditingCustomer, setIsEditingCustomer] = useState(false)
@@ -93,6 +119,9 @@ export default function App() {
     is_active: true
   })
 
+  // ==========================================
+  // STATE: จัดการสูตรผลิต & วัตถุดิบ (BOM & Materials)
+  // ==========================================
   const [materials, setMaterials] = useState([])
   const [bomHeaders, setBomHeaders] = useState([])
   const [selectedBomProductSku, setSelectedBomProductSku] = useState('')
@@ -128,7 +157,8 @@ export default function App() {
         fetchOrders(),
         fetchMovements(),
         fetchMaterials(),
-        fetchBomHeaders()
+        fetchBomHeaders(),
+        fetchReconcileRecords()
       ])
     } catch (error) {
       console.error('Error fetching data:', error.message)
@@ -200,6 +230,33 @@ export default function App() {
     }
     setBomHeaders(data || [])
   }
+
+  async function fetchReconcileRecords() {
+    const { data, error } = await supabase
+      .from('daily_cash_reconciliations')
+      .select('*')
+      .order('reconcile_date', { ascending: false })
+      .limit(60)
+    if (error) {
+      console.warn('fetchReconcileRecords:', error.message)
+      return
+    }
+    setReconcileRecords(data || [])
+  }
+
+  // โหลดข้อมูลปิดยอดที่เคยบันทึกไว้เมื่อเปลี่ยนวันที่กรองแบบวันเดียว
+  useEffect(() => {
+    if (!showPackedHistory || showAllHistoryDates) return
+    if (!historyDateFrom || historyDateFrom !== historyDateTo) return
+    const saved = reconcileRecords.find(r => r.reconcile_date === historyDateFrom)
+    if (saved) {
+      setActualCashCounted(String(saved.actual_cash_amount ?? ''))
+      setCashReconcileNote(saved.note || '')
+    } else {
+      setActualCashCounted('')
+      setCashReconcileNote('')
+    }
+  }, [showPackedHistory, showAllHistoryDates, historyDateFrom, historyDateTo, reconcileRecords])
 
   const availableStockBySku = useMemo(() => {
     const runningByProductId = {}
@@ -282,6 +339,9 @@ export default function App() {
     o => !shortageOrderIds.includes(o.id)
   )
 
+  // ==========================================
+  // LOGIC: 1. บันทึกคำสั่งซื้อ (Create Order)
+  // ==========================================
   const activeProducts = products.filter(p => p.is_active !== false)
   const activeCustomers = customers.filter(c => c.is_active !== false)
   const selectedCustomerType = getCustomerTypeByName(customerName)
@@ -486,6 +546,9 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  // ==========================================
+  // LOGIC: 2. เตรียมสินค้า
+  // ==========================================
   function buildPrepareProductSummary() {
     const summaryMap = {}
 
@@ -613,9 +676,13 @@ export default function App() {
     }
   }
 
+  // ==========================================
+  // LOGIC: 3. จัดการคำสั่งซื้อ + กระทบยอดเงินสดปิดวัน
+  // ==========================================
   const displayedOrdersInManage = showPackedHistory ? packedOrders : pendingFulfillmentOrders
 
-  const filteredManageableOrders = useMemo(() => {
+  // บิลตามช่วงวันที่และคำค้นหา (ก่อนกรองประเภทการรับเงิน เพื่อสรุปแยก เงินสด / เงินโอน / ยังไม่ระบุ)
+  const dateAndSearchFilteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase()
     return displayedOrdersInManage.filter(o => {
       const matchesSearch =
@@ -643,6 +710,61 @@ export default function App() {
     historyDateTo
   ])
 
+  const paymentBreakdown = useMemo(() => {
+    let cashTotal = 0
+    let cashCount = 0
+    let transferTotal = 0
+    let transferCount = 0
+    let unassignedTotal = 0
+    let unassignedCount = 0
+
+    dateAndSearchFilteredOrders.forEach(o => {
+      const amt = Number(o.total_amount) || 0
+      const pm = String(o.payment_method || '').trim()
+      const hasCash = pm.includes('เงินสด')
+      const hasTransfer = pm.includes('เงินโอน')
+
+      if (hasCash && !hasTransfer) {
+        cashTotal += amt
+        cashCount += 1
+      } else if (hasTransfer && !hasCash) {
+        transferTotal += amt
+        transferCount += 1
+      } else if (hasCash && hasTransfer) {
+        // กรณีติ๊กทั้งคู่ นับรวมในเงินสดให้ตรวจสอบด้วย
+        cashTotal += amt
+        cashCount += 1
+      } else {
+        unassignedTotal += amt
+        unassignedCount += 1
+      }
+    })
+
+    return {
+      cashTotal,
+      cashCount,
+      transferTotal,
+      transferCount,
+      unassignedTotal,
+      unassignedCount
+    }
+  }, [dateAndSearchFilteredOrders])
+
+  const filteredManageableOrders = useMemo(() => {
+    if (!showPackedHistory || historyPaymentFilter === 'all') {
+      return dateAndSearchFilteredOrders
+    }
+    return dateAndSearchFilteredOrders.filter(o => {
+      const pm = String(o.payment_method || '').trim()
+      const hasCash = pm.includes('เงินสด')
+      const hasTransfer = pm.includes('เงินโอน')
+      if (historyPaymentFilter === 'cash') return hasCash
+      if (historyPaymentFilter === 'transfer') return hasTransfer && !hasCash
+      if (historyPaymentFilter === 'unassigned') return !hasCash && !hasTransfer
+      return true
+    })
+  }, [dateAndSearchFilteredOrders, showPackedHistory, historyPaymentFilter])
+
   const filteredSalesSummaryAmount = useMemo(() => {
     return filteredManageableOrders.reduce(
       (sum, o) => sum + (Number(o.total_amount) || 0),
@@ -650,12 +772,65 @@ export default function App() {
     )
   }, [filteredManageableOrders])
 
+  const hasTypedActualCash = actualCashCounted.trim() !== '' && !Number.isNaN(Number(actualCashCounted))
+  const actualCashNum = hasTypedActualCash ? Number(actualCashCounted) : 0
+  const cashDifference = actualCashNum - paymentBreakdown.cashTotal
+
+  async function handleSaveCashReconciliation() {
+    if (!hasTypedActualCash) {
+      setMessage('❌ กรุณากรอกจำนวนเงินสดที่นับได้จริงในกระเป๋าก่อนบันทึกครับ')
+      return
+    }
+    const targetDate = !showAllHistoryDates && historyDateFrom ? historyDateFrom : todayStr
+
+    try {
+      setSavingCashReconcile(true)
+      setMessage('')
+
+      const payload = {
+        reconcile_date: targetDate,
+        system_cash_amount: paymentBreakdown.cashTotal,
+        system_transfer_amount: paymentBreakdown.transferTotal,
+        system_unassigned_amount: paymentBreakdown.unassignedTotal,
+        actual_cash_amount: actualCashNum,
+        difference_amount: cashDifference,
+        note: cashReconcileNote.trim() || null,
+        updated_at: new Date().toISOString()
+      }
+
+      const { error } = await supabase
+        .from('daily_cash_reconciliations')
+        .upsert([payload], { onConflict: 'reconcile_date' })
+
+      if (error) throw error
+
+      await fetchReconcileRecords()
+      const diffText =
+        cashDifference === 0
+          ? 'ยอดเงินสดตรงกันพอดี (0 บาท)'
+          : cashDifference < 0
+          ? `เงินสดขาด ${Math.abs(cashDifference).toLocaleString()} บาท`
+          : `เงินสดเกิน +${cashDifference.toLocaleString()} บาท`
+      setMessage(`✅ บันทึกการกระทบยอดเงินสดวันที่ ${targetDate} เรียบร้อยแล้ว (${diffText})`)
+    } catch (error) {
+      setMessage(
+        '⚠️ คำนวณส่วนต่างเรียบร้อย แต่ยังบันทึกประวัติลงตารางไม่ได้ (กรุณารัน SQL สร้างตาราง daily_cash_reconciliations ใน Supabase ก่อน): ' +
+          error.message
+      )
+    } finally {
+      setSavingCashReconcile(false)
+    }
+  }
+
   function handleStartEditOrder(order) {
     if (order.is_cancelled) return
     setEditingOrder(order)
     setEditOrderCustomer(order.customer_name)
     setEditOrderDiscount(order.discount_amount ? String(order.discount_amount) : '')
     setEditOrderDiscountNote(order.discount_note || '')
+    const pm = String(order.payment_method || '')
+    setEditOrderPaymentCash(pm.includes('เงินสด'))
+    setEditOrderPaymentTransfer(pm.includes('เงินโอน'))
 
     const initialQty = {}
     if (order.order_items) {
@@ -697,21 +872,35 @@ export default function App() {
     )
     const newDiscount = Math.max(0, Number(editOrderDiscount) || 0)
     const newTotal = Math.max(0, newSubtotal - newDiscount)
+    const newPaymentLabel = buildPaymentMethodLabel(editOrderPaymentCash, editOrderPaymentTransfer)
 
     try {
       setSavingEditOrder(true)
       setMessage('')
 
-      const { error: updateOrderError } = await supabase
+      const updatePayload = {
+        customer_name: trimmedCust,
+        subtotal_amount: newSubtotal,
+        discount_amount: newDiscount,
+        discount_note: editOrderDiscountNote.trim() || null,
+        total_amount: newTotal,
+        payment_method: newPaymentLabel || null
+      }
+
+      let { error: updateOrderError } = await supabase
         .from('orders')
-        .update({
-          customer_name: trimmedCust,
-          subtotal_amount: newSubtotal,
-          discount_amount: newDiscount,
-          discount_note: editOrderDiscountNote.trim() || null,
-          total_amount: newTotal
-        })
+        .update(updatePayload)
         .eq('id', editingOrder.id)
+
+      if (updateOrderError && String(updateOrderError.message || '').includes('payment_method')) {
+        const { payment_method, ...fallbackPayload } = updatePayload
+        const retryRes = await supabase
+          .from('orders')
+          .update(fallbackPayload)
+          .eq('id', editingOrder.id)
+        updateOrderError = retryRes.error
+      }
+
       if (updateOrderError) throw updateOrderError
 
       const { error: deleteItemsError } = await supabase
@@ -778,6 +967,9 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  // ==========================================
+  // LOGIC: 4. บรรจุสินค้า & Packing List
+  // ==========================================
   const filteredPackableOrders = packableOrders.filter(o =>
     o.customer_name.toLowerCase().includes(packSearch.toLowerCase()) ||
     String(o.id).includes(packSearch)
@@ -808,6 +1000,9 @@ export default function App() {
     }
   }
 
+  // ==========================================
+  // LOGIC: จัดการสินค้า (Product CRUD)
+  // ==========================================
   const filteredProducts = products.filter(p => {
     const matchesSearch =
       p.sku.toLowerCase().includes(productSearch.toLowerCase()) ||
@@ -904,6 +1099,9 @@ export default function App() {
     }
   }
 
+  // ==========================================
+  // LOGIC: จัดการลูกค้า (Customer CRUD)
+  // ==========================================
   const filteredCustomers = customers.filter(c => {
     const matchesSearch =
       c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
@@ -995,6 +1193,9 @@ export default function App() {
     }
   }
 
+  // ==========================================
+  // LOGIC: จัดการสูตรผลิต (BOM) & วัตถุดิบ (Materials)
+  // ==========================================
   function handleSelectBomProduct(sku) {
     setSelectedBomProductSku(sku)
     setMessage('')
@@ -1340,7 +1541,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => { setActiveTab('manage_orders'); setMessage(''); setEditingOrder(null); setPrintingOrder(null); fetchOrders() }}
+            onClick={() => { setActiveTab('manage_orders'); setMessage(''); setEditingOrder(null); setPrintingOrder(null); fetchOrders(); fetchReconcileRecords() }}
             style={navBtnStyle('manage_orders', '#e65100')}
           >
             3. จัดการคำสั่งซื้อ ({pendingFulfillmentOrders.length})
@@ -1425,6 +1626,9 @@ export default function App() {
         </div>
       )}
 
+      {/* ===================================================================== */}
+      {/* 1. บันทึกคำสั่งซื้อ                                                    */}
+      {/* ===================================================================== */}
       {activeTab === 'order' && (
         <div>
           {orderStep === 'form' && (
@@ -1761,6 +1965,9 @@ export default function App() {
         </div>
       )}
 
+      {/* ===================================================================== */}
+      {/* 2. เตรียมสินค้า                                                       */}
+      {/* ===================================================================== */}
       {activeTab === 'prepare' && (
         <div style={{ background: '#e0f2f1', padding: '20px', borderRadius: '8px', border: '2px solid #00796b' }}>
           <h2 style={{ marginTop: 0, color: '#004d40' }}>📦 เตรียมสินค้า (ตรวจสอบยอดรวมและของที่ขาด)</h2>
@@ -1880,6 +2087,9 @@ export default function App() {
         </div>
       )}
 
+      {/* ===================================================================== */}
+      {/* 3. จัดการคำสั่งซื้อ + กระทบยอดเงินสดปิดวัน                             */}
+      {/* ===================================================================== */}
       {activeTab === 'manage_orders' && (
         <div>
           {printingOrder ? (
@@ -1958,6 +2168,29 @@ export default function App() {
                       style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
                     />
                   </div>
+                  <div style={{ gridColumn: '1 / -1', paddingTop: '8px', borderTop: '1px dashed #ffb74d' }}>
+                    <div style={{ fontWeight: 'bold', marginBottom: '8px', color: '#1b5e20' }}>
+                      💳 ช่องทางรับเงิน:
+                    </div>
+                    <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' }}>
+                        <input
+                          type="checkbox"
+                          checked={editOrderPaymentCash}
+                          onChange={(e) => setEditOrderPaymentCash(e.target.checked)}
+                        />
+                        เงินสด
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' }}>
+                        <input
+                          type="checkbox"
+                          checked={editOrderPaymentTransfer}
+                          onChange={(e) => setEditOrderPaymentTransfer(e.target.checked)}
+                        />
+                        เงินโอน
+                      </label>
+                    </div>
+                  </div>
                 </div>
 
                 <div style={{ display: 'flex', gap: '12px' }}>
@@ -2026,82 +2259,256 @@ export default function App() {
               </div>
 
               {showPackedHistory && (
-                <div style={{ background: '#f0fdf4', border: '1px solid #86efac', borderRadius: '8px', padding: '12px 14px', marginBottom: '14px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                      <label style={{ fontSize: '13px', fontWeight: 'bold', color: '#14532d' }}>
-                        จากวันที่:
-                        <input
-                          type="date"
-                          value={historyDateFrom}
-                          disabled={showAllHistoryDates}
-                          onChange={(e) => {
+                <>
+                  {/* แถบตัวกรองวันที่ */}
+                  <div style={{ background: '#f0fdf4', border: '1px solid #86efac', borderRadius: '8px', padding: '12px 14px', marginBottom: '12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        <label style={{ fontSize: '13px', fontWeight: 'bold', color: '#14532d' }}>
+                          จากวันที่:
+                          <input
+                            type="date"
+                            value={historyDateFrom}
+                            disabled={showAllHistoryDates}
+                            onChange={(e) => {
+                              setShowAllHistoryDates(false)
+                              setHistoryDateFrom(e.target.value)
+                            }}
+                            style={{ marginLeft: '6px', padding: '5px 8px', borderRadius: '4px', border: '1px solid #86efac', background: '#fff' }}
+                          />
+                        </label>
+
+                        <label style={{ fontSize: '13px', fontWeight: 'bold', color: '#14532d' }}>
+                          ถึงวันที่:
+                          <input
+                            type="date"
+                            value={historyDateTo}
+                            disabled={showAllHistoryDates}
+                            onChange={(e) => {
+                              setShowAllHistoryDates(false)
+                              setHistoryDateTo(e.target.value)
+                            }}
+                            style={{ marginLeft: '6px', padding: '5px 8px', borderRadius: '4px', border: '1px solid #86efac', background: '#fff' }}
+                          />
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => {
                             setShowAllHistoryDates(false)
-                            setHistoryDateFrom(e.target.value)
+                            setHistoryDateFrom(todayStr)
+                            setHistoryDateTo(todayStr)
                           }}
-                          style={{ marginLeft: '6px', padding: '5px 8px', borderRadius: '4px', border: '1px solid #86efac', background: '#fff' }}
-                        />
-                      </label>
+                          style={{ padding: '5px 10px', borderRadius: '4px', border: '1px solid #16a34a', background: '#ffffff', color: '#166534', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer' }}
+                        >
+                          วันนี้
+                        </button>
 
-                      <label style={{ fontSize: '13px', fontWeight: 'bold', color: '#14532d' }}>
-                        ถึงวันที่:
-                        <input
-                          type="date"
-                          value={historyDateTo}
-                          disabled={showAllHistoryDates}
-                          onChange={(e) => {
-                            setShowAllHistoryDates(false)
-                            setHistoryDateTo(e.target.value)
+                        <button
+                          type="button"
+                          onClick={() => setShowAllHistoryDates(prev => !prev)}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '4px',
+                            border: '1px solid #15803d',
+                            background: showAllHistoryDates ? '#15803d' : '#ffffff',
+                            color: showAllHistoryDates ? '#ffffff' : '#15803d',
+                            fontWeight: 'bold',
+                            fontSize: '12px',
+                            cursor: 'pointer'
                           }}
-                          style={{ marginLeft: '6px', padding: '5px 8px', borderRadius: '4px', border: '1px solid #86efac', background: '#fff' }}
-                        />
-                      </label>
+                        >
+                          {showAllHistoryDates ? 'กำลังแสดงทุกวัน' : 'ดูทั้งหมด'}
+                        </button>
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowAllHistoryDates(false)
-                          setHistoryDateFrom(todayStr)
-                          setHistoryDateTo(todayStr)
-                        }}
-                        style={{ padding: '5px 10px', borderRadius: '4px', border: '1px solid #16a34a', background: '#ffffff', color: '#166534', fontWeight: 'bold', fontSize: '12px', cursor: 'pointer' }}
-                      >
-                        วันนี้
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowAllHistoryDates(prev => !prev)}
-                        style={{
-                          padding: '5px 10px',
-                          borderRadius: '4px',
-                          border: '1px solid #15803d',
-                          background: showAllHistoryDates ? '#15803d' : '#ffffff',
-                          color: showAllHistoryDates ? '#ffffff' : '#15803d',
-                          fontWeight: 'bold',
-                          fontSize: '12px',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        {showAllHistoryDates ? 'กำลังแสดงทุกวัน' : 'ดูทั้งหมด'}
-                      </button>
-                    </div>
-
-                    <div style={{ background: '#dcfce7', border: '1px solid #4ade80', borderRadius: '6px', padding: '8px 14px' }}>
-                      <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#166534' }}>
-                        สรุปยอดขายรวม ({filteredManageableOrders.length} บิล):{' '}
-                      </span>
-                      <span style={{ fontSize: '18px', fontWeight: 'bold', color: '#14532d' }}>
-                        {filteredSalesSummaryAmount.toLocaleString()} บาท
-                      </span>
+                      <div style={{ background: '#dcfce7', border: '1px solid #4ade80', borderRadius: '6px', padding: '8px 14px' }}>
+                        <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#166534' }}>
+                          สรุปยอดขายรวม ({filteredManageableOrders.length} บิล):{' '}
+                        </span>
+                        <span style={{ fontSize: '18px', fontWeight: 'bold', color: '#14532d' }}>
+                          {filteredSalesSummaryAmount.toLocaleString()} บาท
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
+
+                  {/* แผงกระทบยอดเงินสดปิดวัน (Daily Cash Reconciliation) */}
+                  <div style={{ background: '#fffbeb', border: '2px solid #f59e0b', borderRadius: '8px', padding: '14px 16px', marginBottom: '14px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                      <h3 style={{ margin: 0, color: '#92400e', fontSize: '16px' }}>
+                        💵 กระทบยอดเงินสดปิดวัน (เทียบเงินสดในระบบ vs เงินสดนับได้จริงในกระเป๋า)
+                      </h3>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryPaymentFilter('all')}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            border: '1px solid #d97706',
+                            background: historyPaymentFilter === 'all' ? '#d97706' : '#fff',
+                            color: historyPaymentFilter === 'all' ? '#fff' : '#92400e',
+                            fontSize: '12px',
+                            fontWeight: 'bold',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          ทั้งหมด ({dateAndSearchFilteredOrders.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryPaymentFilter('cash')}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            border: '1px solid #15803d',
+                            background: historyPaymentFilter === 'cash' ? '#15803d' : '#fff',
+                            color: historyPaymentFilter === 'cash' ? '#fff' : '#166534',
+                            fontSize: '12px',
+                            fontWeight: 'bold',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          💵 เฉพาะเงินสด ({paymentBreakdown.cashCount})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryPaymentFilter('transfer')}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            border: '1px solid #0369a1',
+                            background: historyPaymentFilter === 'transfer' ? '#0369a1' : '#fff',
+                            color: historyPaymentFilter === 'transfer' ? '#fff' : '#075985',
+                            fontSize: '12px',
+                            fontWeight: 'bold',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          📲 เฉพาะเงินโอน ({paymentBreakdown.transferCount})
+                        </button>
+                        {paymentBreakdown.unassignedCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setHistoryPaymentFilter('unassigned')}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '999px',
+                              border: '1px solid #b91c1c',
+                              background: historyPaymentFilter === 'unassigned' ? '#b91c1c' : '#fff',
+                              color: historyPaymentFilter === 'unassigned' ? '#fff' : '#b91c1c',
+                              fontSize: '12px',
+                              fontWeight: 'bold',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            ❓ ยังไม่ระบุช่องทาง ({paymentBreakdown.unassignedCount})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+                      <div style={{ background: '#ffffff', padding: '10px 12px', borderRadius: '6px', border: '1px solid #fde68a' }}>
+                        <div style={{ fontSize: '12px', color: '#555' }}>1. ยอดเงินสดในระบบ ({paymentBreakdown.cashCount} บิล)</div>
+                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#15803d' }}>
+                          {paymentBreakdown.cashTotal.toLocaleString()} บาท
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#0369a1', marginTop: '2px' }}>
+                          (ยอดเงินโอนแยกต่างหาก: {paymentBreakdown.transferTotal.toLocaleString()} บาท)
+                        </div>
+                      </div>
+
+                      <div style={{ background: '#ffffff', padding: '10px 12px', borderRadius: '6px', border: '1px solid #fde68a' }}>
+                        <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', color: '#1e293b', marginBottom: '4px' }}>
+                          2. เงินสดนับได้จริงในกระเป๋า (บาท)
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={actualCashCounted}
+                          onChange={(e) => setActualCashCounted(e.target.value)}
+                          placeholder="กรอกจำนวนเงินสดที่นับได้"
+                          style={{ width: '100%', padding: '7px 8px', fontSize: '16px', fontWeight: 'bold', boxSizing: 'border-box', borderRadius: '4px', border: '1px solid #94a3b8' }}
+                        />
+                      </div>
+
+                      <div
+                        style={{
+                          background: !hasTypedActualCash
+                            ? '#f8fafc'
+                            : cashDifference === 0
+                            ? '#dcfce7'
+                            : cashDifference < 0
+                            ? '#fee2e2'
+                            : '#fef3c7',
+                          padding: '10px 12px',
+                          borderRadius: '6px',
+                          border: !hasTypedActualCash
+                            ? '1px solid #cbd5e1'
+                            : cashDifference === 0
+                            ? '1px solid #4ade80'
+                            : cashDifference < 0
+                            ? '1px solid #f87171'
+                            : '1px solid #fbbf24'
+                        }}
+                      >
+                        <div style={{ fontSize: '12px', color: '#444' }}>3. ผลต่าง (นับได้จริง - ในระบบ)</div>
+                        {!hasTypedActualCash ? (
+                          <div style={{ fontSize: '15px', fontWeight: 'bold', color: '#64748b', marginTop: '6px' }}>
+                            รอกรอกยอดเงินนับได้จริง
+                          </div>
+                        ) : cashDifference === 0 ? (
+                          <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#166534', marginTop: '4px' }}>
+                            ✅ ตรงกันพอดี (0 บาท)
+                          </div>
+                        ) : cashDifference < 0 ? (
+                          <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#b91c1c', marginTop: '4px' }}>
+                            ⚠️ เงินสดขาด {Math.abs(cashDifference).toLocaleString()} บาท
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#b45309', marginTop: '4px' }}>
+                            ⚠️ เงินสดเกิน +{cashDifference.toLocaleString()} บาท
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <input
+                        type="text"
+                        value={cashReconcileNote}
+                        onChange={(e) => setCashReconcileNote(e.target.value)}
+                        placeholder="หมายเหตุสาเหตุผลต่าง (เช่น ทอนเงินผิด, เหรียญตกหล่น, ลูกค้าจ่ายเกิน...)"
+                        style={{ flex: 1, minWidth: '240px', padding: '8px 10px', fontSize: '14px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSaveCashReconciliation}
+                        disabled={savingCashReconcile || showAllHistoryDates}
+                        style={{
+                          background: '#b45309',
+                          color: '#fff',
+                          border: 'none',
+                          padding: '9px 16px',
+                          borderRadius: '5px',
+                          cursor: showAllHistoryDates ? 'not-allowed' : 'pointer',
+                          fontWeight: 'bold',
+                          fontSize: '14px',
+                          opacity: showAllHistoryDates ? 0.6 : 1
+                        }}
+                      >
+                        {savingCashReconcile ? 'กำลังบันทึก...' : '💾 บันทึกผลปิดยอดเงินสด'}
+                      </button>
+                    </div>
+                  </div>
+                </>
               )}
 
               <p style={{ fontSize: '13px', color: '#666', marginTop: 0, marginBottom: '14px' }}>
                 {showPackedHistory
-                  ? '* แสดงประวัติบิลที่แพ็กเสร็จแล้ว (รวมบิลตลาดนัดที่ตัดจบสถานะ) สามารถกด Reprint ใบ Pack ซ้ำ ตรวจสอบย้อนหลัง หรือกดยกเลิกถาวรหากบิลผิด'
+                  ? '* แสดงประวัติบิลที่แพ็กเสร็จแล้ว (รวมบิลตลาดนัดที่ตัดจบสถานะ) สามารถกดแก้ไขบิล Reprint ใบ Pack ซ้ำ ตรวจสอบย้อนหลัง หรือกดยกเลิกถาวรหากบิลผิด'
                   : '* แสดงเฉพาะบิลที่ยังไม่แพ็กเสร็จและยังไม่ยกเลิก (ใช้ตรวจเทียบสลิปโอนหรือเงินสดด้วยตา)'}
               </p>
 
@@ -2115,14 +2522,14 @@ export default function App() {
                       <th>รายการสินค้า</th>
                       <th>ยอดสุทธิ (บาท)</th>
                       <th>สถานะ</th>
-                      <th style={{ width: '210px' }}>จัดการ</th>
+                      <th style={{ width: '280px' }}>จัดการ</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredManageableOrders.length === 0 ? (
                       <tr>
                         <td colSpan="7" style={{ textAlign: 'center', padding: '16px' }}>
-                          {showPackedHistory ? 'ไม่พบประวัติบิลที่แพ็กเสร็จแล้วตามช่วงวันที่ที่เลือก' : 'ไม่มีรายการคำสั่งซื้อที่ค้างอยู่'}
+                          {showPackedHistory ? 'ไม่พบประวัติบิลที่แพ็กเสร็จแล้วตามเงื่อนไขที่เลือก' : 'ไม่มีรายการคำสั่งซื้อที่ค้างอยู่'}
                         </td>
                       </tr>
                     ) : (
@@ -2137,9 +2544,13 @@ export default function App() {
                             </td>
                             <td style={{ fontWeight: 'bold' }}>
                               <div>{o.customer_name}</div>
-                              {o.payment_method && (
-                                <div style={{ fontSize: '11px', color: '#0f766e', fontWeight: 'normal' }}>
+                              {o.payment_method ? (
+                                <div style={{ fontSize: '11px', color: o.payment_method.includes('เงินสด') ? '#15803d' : '#0369a1', fontWeight: 'normal' }}>
                                   💳 {o.payment_method}
+                                </div>
+                              ) : (
+                                <div style={{ fontSize: '11px', color: '#b91c1c', fontWeight: 'normal' }}>
+                                  ❓ ยังไม่ระบุวิธีรับเงิน
                                 </div>
                               )}
                             </td>
@@ -2166,21 +2577,20 @@ export default function App() {
                             </td>
                             <td style={{ textAlign: 'center' }}>
                               <div style={{ display: 'flex', gap: '6px', justifyContent: 'center', flexWrap: 'wrap' }}>
-                                {o.pa_done ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditOrder(o)}
+                                  style={{ background: '#ffa000', color: '#fff', border: 'none', padding: '6px 10px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                                >
+                                  ✏️ แก้ไขบิล
+                                </button>
+                                {o.pa_done && (
                                   <button
                                     type="button"
                                     onClick={() => handleOpenPackingSlip(o)}
                                     style={{ background: '#1565c0', color: '#fff', border: 'none', padding: '6px 10px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
                                   >
                                     🖨️ Reprint
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStartEditOrder(o)}
-                                    style={{ background: '#ffa000', color: '#fff', border: 'none', padding: '6px 10px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-                                  >
-                                    ✏️ แก้ไขบิล
                                   </button>
                                 )}
                                 <button
@@ -2204,6 +2614,9 @@ export default function App() {
         </div>
       )}
 
+      {/* ===================================================================== */}
+      {/* 4. บรรจุสินค้า & Packing List                                        */}
+      {/* ===================================================================== */}
       {activeTab === 'pack' && (
         <div>
           {printingOrder ? (
@@ -2274,6 +2687,9 @@ export default function App() {
         </div>
       )}
 
+      {/* ===================================================================== */}
+      {/* จัดการสินค้า (Product CRUD)                                          */}
+      {/* ===================================================================== */}
       {activeTab === 'product' && (
         <div>
           <div style={{ background: isEditingProduct ? '#fff8e1' : '#f1f8e9', padding: '16px', borderRadius: '8px', marginBottom: '24px', border: '1px solid #ccc' }}>
@@ -2434,6 +2850,9 @@ export default function App() {
         </div>
       )}
 
+      {/* ===================================================================== */}
+      {/* จัดการลูกค้า (Customer CRUD)                                          */}
+      {/* ===================================================================== */}
       {activeTab === 'customer' && (
         <div>
           <div style={{ background: isEditingCustomer ? '#fff3e0' : '#f3e5f5', padding: '16px', borderRadius: '8px', marginBottom: '24px', border: '1px solid #ccc' }}>
@@ -2596,6 +3015,9 @@ export default function App() {
       {activeTab === 'performance' && <PerformanceReport />}
       {activeTab === 'stock' && <StockCountManager />}
 
+      {/* ===================================================================== */}
+      {/* จัดการสูตรการผลิต (BOM) & วัตถุดิบ (Materials)                        */}
+      {/* ===================================================================== */}
       {activeTab === 'bom' && (
         <div>
           <div style={{ background: '#fffbeb', padding: '18px', borderRadius: '8px', marginBottom: '24px', border: '2px solid #f59e0b' }}>
