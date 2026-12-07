@@ -6,6 +6,9 @@ import FixedAssetsManager from './FixedAssetsManager'
 import PerformanceReport from './components/PerformanceReport'
 import StockCountManager from './StockCountManager'
 
+const FRONTEND_TABS = ['order', 'prepare', 'manage_orders', 'pack']
+const BACKEND_TABS = ['product', 'customer', 'expenses', 'assets', 'performance', 'stock', 'bom']
+
 function getLocalTodayInputValue() {
   const now = new Date()
   const offsetMs = now.getTimezoneOffset() * 60000
@@ -36,7 +39,17 @@ function formatIsoDateThai(dateStr) {
   })
 }
 
+function sortProductsByOrder(list) {
+  return [...(list || [])].sort((a, b) => {
+    const orderA = a?.sort_order != null && a?.sort_order !== '' ? Number(a.sort_order) : Number.MAX_SAFE_INTEGER
+    const orderB = b?.sort_order != null && b?.sort_order !== '' ? Number(b.sort_order) : Number.MAX_SAFE_INTEGER
+    if (orderA !== orderB) return orderA - orderB
+    return String(a?.sku || '').localeCompare(String(b?.sku || ''))
+  })
+}
+
 export default function App() {
+  const [activeSheet, setActiveSheet] = useState('frontend') // 'frontend' | 'backend'
   const [activeTab, setActiveTab] = useState('order')
 
   const [products, setProducts] = useState([])
@@ -45,6 +58,35 @@ export default function App() {
   const [movements, setMovements] = useState([])
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
+  const [popupModal, setPopupModal] = useState(null) // { title, message }
+
+  function openAlertModal(title, msg) {
+    setPopupModal({ title: title || 'แจ้งเตือน', message: msg })
+  }
+
+  function selectTab(tabKey) {
+    setActiveTab(tabKey)
+    if (FRONTEND_TABS.includes(tabKey)) {
+      setActiveSheet('frontend')
+    } else if (BACKEND_TABS.includes(tabKey)) {
+      setActiveSheet('backend')
+    }
+    setMessage('')
+    setEditingOrder(null)
+    setPrintingOrder(null)
+  }
+
+  function handleSwitchSheet(sheetName) {
+    setActiveSheet(sheetName)
+    setMessage('')
+    setEditingOrder(null)
+    setPrintingOrder(null)
+    if (sheetName === 'frontend' && !FRONTEND_TABS.includes(activeTab)) {
+      setActiveTab('order')
+    } else if (sheetName === 'backend' && !BACKEND_TABS.includes(activeTab)) {
+      setActiveTab('product')
+    }
+  }
 
   // ==========================================
   // STATE: 1. บันทึกคำสั่งซื้อ (Create Order)
@@ -53,8 +95,7 @@ export default function App() {
   const [quantities, setQuantities] = useState({})
   const [discountAmount, setDiscountAmount] = useState('')
   const [discountNote, setDiscountNote] = useState('')
-  const [paymentCash, setPaymentCash] = useState(false)
-  const [paymentTransfer, setPaymentTransfer] = useState(false)
+  const [paymentMethod, setPaymentMethod] = useState('เงินโอน') // default เป็น เงินโอน
   const [markMarketDoneImmediately, setMarkMarketDoneImmediately] = useState(true)
   const [submittingOrder, setSubmittingOrder] = useState(false)
 
@@ -79,7 +120,7 @@ export default function App() {
   const [historyDateFrom, setHistoryDateFrom] = useState(todayStr)
   const [historyDateTo, setHistoryDateTo] = useState(todayStr)
   const [showAllHistoryDates, setShowAllHistoryDates] = useState(false)
-  const [historyPaymentFilter, setHistoryPaymentFilter] = useState('all') // 'all' | 'cash' | 'transfer' | 'unassigned'
+  const [historyPaymentFilter, setHistoryPaymentFilter] = useState('all')
 
   const [actualCashCounted, setActualCashCounted] = useState('')
   const [cashReconcileNote, setCashReconcileNote] = useState('')
@@ -92,8 +133,7 @@ export default function App() {
   const [editOrderQuantities, setEditOrderQuantities] = useState({})
   const [editOrderDiscount, setEditOrderDiscount] = useState('')
   const [editOrderDiscountNote, setEditOrderDiscountNote] = useState('')
-  const [editOrderPaymentCash, setEditOrderPaymentCash] = useState(false)
-  const [editOrderPaymentTransfer, setEditOrderPaymentTransfer] = useState(false)
+  const [editOrderPaymentMethod, setEditOrderPaymentMethod] = useState('เงินโอน')
   const [savingEditOrder, setSavingEditOrder] = useState(false)
 
   // ==========================================
@@ -103,7 +143,7 @@ export default function App() {
   const [printingOrder, setPrintingOrder] = useState(null)
 
   // ==========================================
-  // STATE: จัดการสินค้า (Product CRUD)
+  // STATE: จัดการสินค้า (Product CRUD & Sorting)
   // ==========================================
   const [productSearch, setProductSearch] = useState('')
   const [showInactiveProducts, setShowInactiveProducts] = useState(false)
@@ -115,6 +155,7 @@ export default function App() {
     unit: '',
     selling_price: '',
     wholesale_price: '',
+    sort_order: '',
     is_active: true
   })
 
@@ -187,9 +228,8 @@ export default function App() {
     const { data, error } = await supabase
       .from('products')
       .select('*')
-      .order('sku', { ascending: true })
     if (error) throw error
-    setProducts(data || [])
+    setProducts(sortProductsByOrder(data || []))
   }
 
   async function fetchCustomers() {
@@ -260,7 +300,6 @@ export default function App() {
     setReconcileRecords(data || [])
   }
 
-  // โหลดข้อมูลปิดยอดที่เคยบันทึกไว้เมื่อเปลี่ยนวันที่กรองแบบวันเดียว
   useEffect(() => {
     if (!showPackedHistory || showAllHistoryDates) return
     if (!historyDateFrom || historyDateFrom !== historyDateTo) return
@@ -358,7 +397,10 @@ export default function App() {
   // ==========================================
   // LOGIC: 1. บันทึกคำสั่งซื้อ (Create Order)
   // ==========================================
-  const activeProducts = products.filter(p => p.is_active !== false)
+  const activeProducts = useMemo(
+    () => sortProductsByOrder(products.filter(p => p.is_active !== false)),
+    [products]
+  )
   const activeCustomers = customers.filter(c => c.is_active !== false)
   const selectedCustomerType = getCustomerTypeByName(customerName)
 
@@ -386,18 +428,11 @@ export default function App() {
   const confirmDiscountNum = Math.max(0, Number(discountAmount) || 0)
   const confirmNetTotal = Math.max(0, subtotalOrderAmount - confirmDiscountNum)
 
-  function buildPaymentMethodLabel(cashChecked, transferChecked) {
-    const methods = []
-    if (cashChecked) methods.push('เงินสด')
-    if (transferChecked) methods.push('เงินโอน')
-    return methods.join(', ')
-  }
-
   function handleReviewOrder(e) {
     e.preventDefault()
     const trimmedCustomerName = customerName.trim()
     if (!trimmedCustomerName) {
-      setMessage('❌ กรุณากรอกหรือเลือกชื่อลูกค้าก่อนครับ')
+      openAlertModal('ข้อมูลยังไม่ครบ', 'กรุณากรอกหรือเลือกชื่อลูกค้าก่อนครับ')
       return
     }
 
@@ -410,7 +445,7 @@ export default function App() {
       .filter(item => item.qty > 0)
 
     if (orderedItems.length === 0) {
-      setMessage('❌ กรุณาใส่จำนวนสินค้าอย่างน้อย 1 รายการครับ')
+      openAlertModal('ข้อมูลยังไม่ครบ', 'กรุณาใส่จำนวนสินค้าอย่างน้อย 1 รายการครับ')
       return
     }
 
@@ -436,11 +471,7 @@ export default function App() {
   async function handleConfirmSaveOrder() {
     if (!pendingOrderData) return
 
-    const paymentLabel = buildPaymentMethodLabel(paymentCash, paymentTransfer)
-    if (!paymentLabel) {
-      setMessage('❌ กรุณาเลือกช่องทางรับเงินอย่างน้อย 1 ช่องทาง (เงินสด หรือ เงินโอน) ก่อนยืนยันบันทึกครับ')
-      return
-    }
+    const chosenPayment = paymentMethod === 'เงินสด' ? 'เงินสด' : 'เงินโอน'
 
     try {
       setSubmittingOrder(true)
@@ -473,7 +504,7 @@ export default function App() {
         discount_amount: disc,
         discount_note: discNote || null,
         total_amount: totalAmount,
-        payment_method: paymentLabel,
+        payment_method: chosenPayment,
         status: isMarketInstantDone ? 'Completed' : 'Pending',
         vi_done: isMarketInstantDone ? true : false,
         vo_done: false,
@@ -516,12 +547,12 @@ export default function App() {
       summaryText += `------------------------------------\n`
       summaryText += `🧾 เลขที่บิล: #${newOrderId}\n`
       summaryText += `👤 ลูกค้า: ${cName}\n`
-      summaryText += `💳 การรับเงิน: ${paymentLabel}\n`
+      summaryText += `💳 การรับเงิน: ${chosenPayment}\n`
       summaryText += `📅 วันที่: ${new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}\n`
       summaryText += `------------------------------------\n`
       summaryText += `📦 รายการสินค้า:\n`
       items.forEach((item, idx) => {
-        summaryText += `${idx + 1}. ${item.product.name} (${item.product.sku}) x ${item.qty} ${item.product.unit} (@${item.unitPrice.toLocaleString()}) = ${(item.unitPrice * item.qty).toLocaleString()} บาท\n`
+        summaryText += `${idx + 1}. ${item.product.name} x ${item.qty} ${item.product.unit} (@${item.unitPrice.toLocaleString()}) = ${(item.unitPrice * item.qty).toLocaleString()} บาท\n`
       })
       summaryText += `------------------------------------\n`
       summaryText += `💵 ยอดรวมสินค้า: ${subtotalAmount.toLocaleString()} บาท\n`
@@ -551,12 +582,12 @@ export default function App() {
     setQuantities({})
     setDiscountAmount('')
     setDiscountNote('')
-    setPaymentCash(false)
-    setPaymentTransfer(false)
+    setPaymentMethod('เงินโอน')
     setMarkMarketDoneImmediately(true)
     setPendingOrderData(null)
     setCompletedOrderText('')
     setOrderStep('form')
+    setActiveSheet('frontend')
     setActiveTab('order')
     setMessage('')
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -697,7 +728,6 @@ export default function App() {
   // ==========================================
   const displayedOrdersInManage = showPackedHistory ? packedOrders : pendingFulfillmentOrders
 
-  // บิลตามช่วงวันที่และคำค้นหา (ก่อนกรองประเภทการรับเงิน เพื่อสรุปแยก เงินสด / เงินโอน / ยังไม่ระบุ)
   const dateAndSearchFilteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase()
     return displayedOrdersInManage.filter(o => {
@@ -747,7 +777,6 @@ export default function App() {
         transferTotal += amt
         transferCount += 1
       } else if (hasCash && hasTransfer) {
-        // กรณีติ๊กทั้งคู่ นับรวมในเงินสดให้ตรวจสอบด้วย
         cashTotal += amt
         cashCount += 1
       } else {
@@ -842,7 +871,7 @@ export default function App() {
       setMessage(`✅ บันทึกการกระทบยอดเงินสดวันที่ ${targetDate} เรียบร้อยแล้ว (${diffText})`)
     } catch (error) {
       setMessage(
-        '⚠️ คำนวณส่วนต่างเรียบร้อย แต่ยังบันทึกประวัติลงตารางไม่ได้ (กรุณารัน SQL สร้างตาราง daily_cash_reconciliations ใน Supabase ก่อน): ' +
+        '⚠️ คำนวณส่วนต่างเรียบร้อย แต่ยังบันทึกประวัติลงตารางไม่ได้: ' +
           error.message
       )
     } finally {
@@ -857,8 +886,7 @@ export default function App() {
     setEditOrderDiscount(order.discount_amount ? String(order.discount_amount) : '')
     setEditOrderDiscountNote(order.discount_note || '')
     const pm = String(order.payment_method || '')
-    setEditOrderPaymentCash(pm.includes('เงินสด'))
-    setEditOrderPaymentTransfer(pm.includes('เงินโอน'))
+    setEditOrderPaymentMethod(pm.includes('เงินสด') ? 'เงินสด' : 'เงินโอน')
 
     const initialQty = {}
     if (order.order_items) {
@@ -900,7 +928,7 @@ export default function App() {
     )
     const newDiscount = Math.max(0, Number(editOrderDiscount) || 0)
     const newTotal = Math.max(0, newSubtotal - newDiscount)
-    const newPaymentLabel = buildPaymentMethodLabel(editOrderPaymentCash, editOrderPaymentTransfer)
+    const newPaymentLabel = editOrderPaymentMethod === 'เงินสด' ? 'เงินสด' : 'เงินโอน'
 
     try {
       setSavingEditOrder(true)
@@ -912,7 +940,7 @@ export default function App() {
         discount_amount: newDiscount,
         discount_note: editOrderDiscountNote.trim() || null,
         total_amount: newTotal,
-        payment_method: newPaymentLabel || null
+        payment_method: newPaymentLabel
       }
 
       let { error: updateOrderError } = await supabase
@@ -1029,15 +1057,21 @@ export default function App() {
   }
 
   // ==========================================
-  // LOGIC: จัดการสินค้า (Product CRUD)
+  // LOGIC: จัดการสินค้า (Product CRUD & Renumber)
   // ==========================================
-  const filteredProducts = products.filter(p => {
-    const matchesSearch =
-      p.sku.toLowerCase().includes(productSearch.toLowerCase()) ||
-      p.name.toLowerCase().includes(productSearch.toLowerCase())
-    const isActive = p.is_active !== false
-    return matchesSearch && (showInactiveProducts ? true : isActive)
-  })
+  const filteredProducts = useMemo(() => {
+    return sortProductsByOrder(products).filter(p => {
+      const matchesSearch =
+        p.sku.toLowerCase().includes(productSearch.toLowerCase()) ||
+        p.name.toLowerCase().includes(productSearch.toLowerCase())
+      const isActive = p.is_active !== false
+      return matchesSearch && (showInactiveProducts ? true : isActive)
+    })
+  }, [products, productSearch, showInactiveProducts])
+
+  function getNextDefaultSortOrder() {
+    return products.length + 1
+  }
 
   function resetProductForm() {
     setIsEditingProduct(false)
@@ -1047,11 +1081,12 @@ export default function App() {
       unit: '',
       selling_price: '',
       wholesale_price: '',
+      sort_order: '',
       is_active: true
     })
   }
 
-  function handleSelectEditProduct(product) {
+  function handleSelectEditProduct(product, idx) {
     setIsEditingProduct(true)
     setProductForm({
       sku: product.sku,
@@ -1059,22 +1094,57 @@ export default function App() {
       unit: product.unit,
       selling_price: product.selling_price ?? '',
       wholesale_price: product.wholesale_price ?? '',
+      sort_order: product.sort_order != null ? String(product.sort_order) : String(idx + 1),
       is_active: product.is_active !== false
     })
     setMessage('')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  async function renumberProductsWithInsert(targetSku, desiredPosition, newOrUpdatedItem) {
+    const orderedCurrent = sortProductsByOrder(products)
+    const withoutTarget = orderedCurrent.filter(p => p.sku !== targetSku)
+
+    const baseItem = {
+      ...(orderedCurrent.find(p => p.sku === targetSku) || {}),
+      ...newOrUpdatedItem,
+      sku: targetSku
+    }
+
+    const pos = Math.max(1, Math.min(desiredPosition, withoutTarget.length + 1))
+    const reorderedList = [...withoutTarget]
+    reorderedList.splice(pos - 1, 0, baseItem)
+
+    for (let i = 0; i < reorderedList.length; i += 1) {
+      const item = reorderedList[i]
+      const nextSortOrder = i + 1
+      const { error } = await supabase
+        .from('products')
+        .update({ sort_order: nextSortOrder })
+        .eq('sku', item.sku)
+      if (error && !String(error.message || '').includes('sort_order')) {
+        throw error
+      }
+    }
+  }
+
   async function handleSaveProduct(e) {
     e.preventDefault()
     if (!productForm.sku.trim() || !productForm.name.trim() || !productForm.unit.trim()) {
-      setMessage('❌ กรุณากรอก รหัส SKU, ชื่อสินค้า และหน่วยนับ ให้ครบถ้วนครับ')
+      openAlertModal('ข้อมูลยังไม่ครบ', 'กรุณากรอก รหัส SKU, ชื่อสินค้า และหน่วยนับ ให้ครบถ้วนครับ')
       return
     }
 
     try {
       setSavingProduct(true)
       setMessage('')
+
+      const rawDesiredOrder = Number(productForm.sort_order)
+      const desiredOrder =
+        !Number.isNaN(rawDesiredOrder) && rawDesiredOrder > 0
+          ? Math.floor(rawDesiredOrder)
+          : getNextDefaultSortOrder()
+
       const payload = {
         sku: productForm.sku.trim(),
         name: productForm.name.trim(),
@@ -1082,26 +1152,54 @@ export default function App() {
         selling_price: Number(productForm.selling_price) || 0,
         wholesale_price:
           productForm.wholesale_price === '' ? null : Number(productForm.wholesale_price),
+        sort_order: desiredOrder,
         is_active: productForm.is_active
       }
 
       if (isEditingProduct) {
-        const { error } = await supabase
+        let { error } = await supabase
           .from('products')
           .update({
             name: payload.name,
             unit: payload.unit,
             selling_price: payload.selling_price,
             wholesale_price: payload.wholesale_price,
+            sort_order: payload.sort_order,
             is_active: payload.is_active
           })
           .eq('sku', payload.sku)
+
+        if (error && String(error.message || '').includes('sort_order')) {
+          const { sort_order, ...fallbackUpdate } = {
+            name: payload.name,
+            unit: payload.unit,
+            selling_price: payload.selling_price,
+            wholesale_price: payload.wholesale_price,
+            is_active: payload.is_active
+          }
+          const retry = await supabase
+            .from('products')
+            .update(fallbackUpdate)
+            .eq('sku', payload.sku)
+          error = retry.error
+        } else if (!error) {
+          await renumberProductsWithInsert(payload.sku, desiredOrder, payload)
+        }
+
         if (error) throw error
-        setMessage(`✅ แก้ไขข้อมูลสินค้า "${payload.name}" เรียบร้อยแล้ว!`)
+        setMessage(`✅ แก้ไขข้อมูลสินค้า "${payload.name}" และเรียงลำดับใหม่เรียบร้อยแล้ว!`)
       } else {
-        const { error } = await supabase.from('products').insert([payload])
+        let { error } = await supabase.from('products').insert([payload])
+        if (error && String(error.message || '').includes('sort_order')) {
+          const { sort_order, ...fallbackInsert } = payload
+          const retry = await supabase.from('products').insert([fallbackInsert])
+          error = retry.error
+        } else if (!error) {
+          await renumberProductsWithInsert(payload.sku, desiredOrder, payload)
+        }
+
         if (error) throw error
-        setMessage(`✅ เพิ่มสินค้าใหม่ "${payload.name}" เรียบร้อยแล้ว!`)
+        setMessage(`✅ เพิ่มสินค้าใหม่ "${payload.name}" และเรียงลำดับใหม่เรียบร้อยแล้ว!`)
       }
 
       resetProductForm()
@@ -1169,7 +1267,7 @@ export default function App() {
   async function handleSaveCustomer(e) {
     e.preventDefault()
     if (!customerForm.name.trim()) {
-      setMessage('❌ กรุณากรอกชื่อลูกค้าก่อนบันทึกครับ')
+      openAlertModal('ข้อมูลยังไม่ครบ', 'กรุณากรอกชื่อลูกค้าก่อนบันทึกครับ')
       return
     }
 
@@ -1505,7 +1603,6 @@ export default function App() {
         <thead>
           <tr style={{ background: '#eeeeee' }}>
             <th style={{ width: '60px' }}>ลำดับ</th>
-            <th>SKU</th>
             <th>รายการสินค้า</th>
             <th style={{ width: '120px' }}>จำนวน</th>
           </tr>
@@ -1517,7 +1614,6 @@ export default function App() {
               return (
                 <tr key={idx}>
                   <td style={{ textAlign: 'center' }}>{idx + 1}</td>
-                  <td>{item.product_sku}</td>
                   <td style={{ fontWeight: 'bold' }}>{item.product_name}</td>
                   <td style={{ textAlign: 'center', fontWeight: 'bold' }}>
                     {item.quantity} {prod ? prod.unit : ''}
@@ -1526,7 +1622,7 @@ export default function App() {
               )
             })
           ) : (
-            <tr><td colSpan="4" style={{ textAlign: 'center' }}>ไม่มีรายการสินค้า</td></tr>
+            <tr><td colSpan="3" style={{ textAlign: 'center' }}>ไม่มีรายการสินค้า</td></tr>
           )}
         </tbody>
       </table>
@@ -1544,107 +1640,218 @@ export default function App() {
         }
       `}</style>
 
+      {/* Modal Pop-up แจ้งเตือน */}
+      {popupModal && (
+        <div
+          className="no-print"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+            padding: '16px'
+          }}
+        >
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '10px',
+              maxWidth: '400px',
+              width: '100%',
+              padding: '22px',
+              boxShadow: '0 12px 30px rgba(0,0,0,0.22)',
+              border: '2px solid #f59e0b',
+              textAlign: 'center'
+            }}
+          >
+            <h3 style={{ margin: '0 0 10px 0', color: '#b45309', fontSize: '18px' }}>
+              ⚠️ {popupModal.title}
+            </h3>
+            <p style={{ margin: '0 0 18px 0', fontSize: '15px', color: '#1e293b', lineHeight: 1.5 }}>
+              {popupModal.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => setPopupModal(null)}
+              style={{
+                background: '#1565c0',
+                color: '#ffffff',
+                border: 'none',
+                padding: '10px 26px',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                fontWeight: 'bold',
+                fontSize: '15px'
+              }}
+            >
+              ตกลง
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="no-print">
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-          <h1 style={{ margin: 0, color: '#1b5e20' }}>🌱 ฟาร์มเป็นธรรม</h1>
-          <span style={{ fontSize: '13px', color: '#666' }}>ระบบจัดการคำสั่งซื้อและบรรจุสินค้า</span>
+        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+          <div>
+            <h1 style={{ margin: 0, color: '#1b5e20' }}>🌱 ฟาร์มเป็นธรรม</h1>
+            <span style={{ fontSize: '13px', color: '#666' }}>ระบบจัดการคำสั่งซื้อและบรรจุสินค้า</span>
+          </div>
+
+          {/* ปุ่มสลับ Sheet ด้านบนแถบเมนู */}
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => handleSwitchSheet('frontend')}
+              style={{
+                padding: '8px 16px',
+                borderRadius: '6px',
+                border: 'none',
+                cursor: 'pointer',
+                fontWeight: 'bold',
+                fontSize: '14px',
+                background: '#1b5e20',
+                color: '#ffffff',
+                outline: activeSheet === 'frontend' ? '3px solid #86efac' : 'none'
+              }}
+            >
+              Front end
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchSheet('backend')}
+              style={{
+                padding: '8px 16px',
+                borderRadius: '6px',
+                border: 'none',
+                cursor: 'pointer',
+                fontWeight: 'bold',
+                fontSize: '14px',
+                background: '#d32f2f',
+                color: '#ffffff',
+                outline: activeSheet === 'backend' ? '3px solid #fca5a5' : 'none'
+              }}
+            >
+              Black end
+            </button>
+          </div>
         </header>
 
         <nav style={{ display: 'flex', gap: '8px', marginBottom: '20px', borderBottom: '2px solid #e0e0e0', paddingBottom: '10px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() => { setActiveTab('order'); setMessage(''); setEditingOrder(null); setPrintingOrder(null) }}
-            style={navBtnStyle('order', '#2e7d32')}
-          >
-            1. บันทึกคำสั่งซื้อ
-          </button>
+          {activeSheet === 'frontend' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => selectTab('order')}
+                style={navBtnStyle('order', '#2e7d32')}
+              >
+                1. บันทึกคำสั่งซื้อ
+              </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab('prepare'); setMessage(''); setEditingOrder(null); setPrintingOrder(null); setPrepareResult(null); fetchOrders(); fetchMovements() }}
-            style={navBtnStyle('prepare', '#00796b')}
-          >
-            2. เตรียมสินค้า ({pendingFulfillmentOrders.length})
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  selectTab('prepare')
+                  setPrepareResult(null)
+                  fetchOrders()
+                  fetchMovements()
+                }}
+                style={navBtnStyle('prepare', '#00796b')}
+              >
+                2. เตรียมสินค้า ({pendingFulfillmentOrders.length})
+              </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab('manage_orders'); setMessage(''); setEditingOrder(null); setPrintingOrder(null); fetchOrders(); fetchReconcileRecords() }}
-            style={navBtnStyle('manage_orders', '#e65100')}
-          >
-            3. จัดการคำสั่งซื้อ ({pendingFulfillmentOrders.length})
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  selectTab('manage_orders')
+                  fetchOrders()
+                  fetchReconcileRecords()
+                }}
+                style={navBtnStyle('manage_orders', '#e65100')}
+              >
+                3. จัดการคำสั่งซื้อ ({pendingFulfillmentOrders.length})
+              </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab('pack'); setMessage(''); setEditingOrder(null); setPrintingOrder(null); fetchOrders() }}
-            style={navBtnStyle('pack', '#5d4037')}
-          >
-            4. บรรจุสินค้า ({packableOrders.length})
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  selectTab('pack')
+                  fetchOrders()
+                }}
+                style={navBtnStyle('pack', '#5d4037')}
+              >
+                4. บรรจุสินค้า ({packableOrders.length})
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  selectTab('product')
+                  fetchMovements()
+                }}
+                style={navBtnStyle('product', '#1565c0')}
+              >
+                📦 สินค้า
+              </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab('product'); setMessage(''); setEditingOrder(null); setPrintingOrder(null); fetchMovements() }}
-            style={navBtnStyle('product', '#1565c0')}
-          >
-            📦 สินค้า
-          </button>
+              <button
+                type="button"
+                onClick={() => selectTab('customer')}
+                style={navBtnStyle('customer', '#6a1b9a')}
+              >
+                👥 ลูกค้า
+              </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab('customer'); setMessage(''); setEditingOrder(null); setPrintingOrder(null) }}
-            style={navBtnStyle('customer', '#6a1b9a')}
-          >
-            👥 ลูกค้า
-          </button>
+              <button
+                type="button"
+                onClick={() => selectTab('expenses')}
+                style={navBtnStyle('expenses', '#0f766e')}
+              >
+                🧾 ตรวจสลิป
+              </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab('expenses'); setMessage(''); setEditingOrder(null); setPrintingOrder(null) }}
-            style={navBtnStyle('expenses', '#0f766e')}
-          >
-            🧾 ตรวจสลิป
-          </button>
+              <button
+                type="button"
+                onClick={() => selectTab('assets')}
+                style={navBtnStyle('assets', '#4a148c')}
+              >
+                🏗️ สินทรัพย์ฟาร์ม
+              </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab('assets'); setMessage(''); setEditingOrder(null); setPrintingOrder(null) }}
-            style={navBtnStyle('assets', '#4a148c')}
-          >
-            🏗️ สินทรัพย์ฟาร์ม
-          </button>
+              <button
+                type="button"
+                onClick={() => selectTab('performance')}
+                style={navBtnStyle('performance', '#1b4332')}
+              >
+                📈 สรุปผล & กำไร
+              </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab('performance'); setMessage(''); setEditingOrder(null); setPrintingOrder(null) }}
-            style={navBtnStyle('performance', '#1b4332')}
-          >
-            📈 สรุปผล & กำไร
-          </button>
+              <button
+                type="button"
+                onClick={() => selectTab('stock')}
+                style={navBtnStyle('stock', '#1e40af')}
+              >
+                📊 นับสต็อก
+              </button>
 
-          <button
-            type="button"
-            onClick={() => { setActiveTab('stock'); setMessage(''); setEditingOrder(null); setPrintingOrder(null) }}
-            style={navBtnStyle('stock', '#1e40af')}
-          >
-            📊 นับสต็อก
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('bom')
-              setMessage('')
-              setEditingOrder(null)
-              setPrintingOrder(null)
-              fetchMaterials()
-              fetchBomHeaders()
-            }}
-            style={navBtnStyle('bom', '#b45309')}
-          >
-            🧪 สูตรผลิต (BOM)
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  selectTab('bom')
+                  fetchMaterials()
+                  fetchBomHeaders()
+                }}
+                style={navBtnStyle('bom', '#b45309')}
+              >
+                🧪 สูตรผลิต (BOM)
+              </button>
+            </>
+          )}
         </nav>
       </div>
 
@@ -1713,7 +1920,6 @@ export default function App() {
                   <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20px', background: '#fff' }}>
                     <thead>
                       <tr style={{ background: '#e8f5e9' }}>
-                        <th>SKU</th>
                         <th>ชื่อสินค้า</th>
                         <th>หน่วย</th>
                         <th>ราคา (บาท)</th>
@@ -1729,7 +1935,6 @@ export default function App() {
                           unitPrice === Number(p.wholesale_price)
                         return (
                           <tr key={p.sku}>
-                            <td>{p.sku}</td>
                             <td>
                               {p.name}
                               {isUsingWholesale && (
@@ -1810,7 +2015,7 @@ export default function App() {
                   type="submit"
                   style={{ background: '#1565c0', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}
                 >
-                  🔍 ตรวจสอบรายการก่อนบันทึก
+                  Submit
                 </button>
               </div>
             </form>
@@ -1820,16 +2025,19 @@ export default function App() {
             <div style={{ background: '#fffde7', padding: '20px', borderRadius: '8px', border: '2px solid #fbc02d' }}>
               <h2 style={{ marginTop: 0, color: '#f57f17' }}>⚠️ กรุณาตรวจสอบความถูกต้อง (ยืนยันคำสั่งซื้อ)</h2>
               <div style={{ background: '#fff', padding: '15px', borderRadius: '6px', marginBottom: '16px', border: '1px solid #ddd' }}>
-                <p style={{ margin: '4px 0' }}>
-                  <b>👤 ชื่อลูกค้า:</b> {pendingOrderData.customerName}{' '}
-                  <span style={{ fontSize: '13px', color: '#555' }}>({getCustomerTypeLabel(pendingOrderData.customerType)})</span>
-                </p>
-                <p style={{ margin: '4px 0' }}><b>📞 เบอร์โทร:</b> {pendingOrderData.customerPhone}</p>
-                <p style={{ margin: '4px 0' }}><b>📍 ที่อยู่:</b> {pendingOrderData.customerAddress}</p>
-                {pendingOrderData.isMarketInstantDone && (
-                  <p style={{ margin: '6px 0 0 0', color: '#00695c', fontWeight: 'bold' }}>
-                    🏪 บิลตลาดนัด: ระบบจะตั้งสถานะเสร็จสิ้น (pa_done = true) ทันทีเมื่อบันทึก
+                {pendingOrderData.customerType === 'market' ? (
+                  <p style={{ margin: '4px 0', fontWeight: 'bold', fontSize: '16px' }}>
+                    {pendingOrderData.customerName}
                   </p>
+                ) : (
+                  <>
+                    <p style={{ margin: '4px 0' }}>
+                      <b>👤 ชื่อลูกค้า:</b> {pendingOrderData.customerName}{' '}
+                      <span style={{ fontSize: '13px', color: '#555' }}>({getCustomerTypeLabel(pendingOrderData.customerType)})</span>
+                    </p>
+                    <p style={{ margin: '4px 0' }}><b>📞 เบอร์โทร:</b> {pendingOrderData.customerPhone}</p>
+                    <p style={{ margin: '4px 0' }}><b>📍 ที่อยู่:</b> {pendingOrderData.customerAddress}</p>
+                  </>
                 )}
               </div>
 
@@ -1838,7 +2046,6 @@ export default function App() {
                 <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
                   <thead>
                     <tr style={{ background: '#fff9c4' }}>
-                      <th>SKU</th>
                       <th>ชื่อสินค้า</th>
                       <th>จำนวน</th>
                       <th>ราคา/หน่วย</th>
@@ -1848,7 +2055,6 @@ export default function App() {
                   <tbody>
                     {pendingOrderData.items.map((item, idx) => (
                       <tr key={idx}>
-                        <td>{item.product.sku}</td>
                         <td>{item.product.name}</td>
                         <td style={{ textAlign: 'center' }}>{item.qty} {item.product.unit}</td>
                         <td style={{ textAlign: 'right' }}>{Number(item.unitPrice).toLocaleString()}</td>
@@ -1893,19 +2099,23 @@ export default function App() {
                   <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' }}>
                       <input
-                        type="checkbox"
-                        checked={paymentCash}
-                        onChange={(e) => setPaymentCash(e.target.checked)}
+                        type="radio"
+                        name="orderPaymentMethod"
+                        value="เงินโอน"
+                        checked={paymentMethod === 'เงินโอน'}
+                        onChange={(e) => setPaymentMethod(e.target.value)}
                       />
-                      เงินสด
+                      เงินโอน
                     </label>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' }}>
                       <input
-                        type="checkbox"
-                        checked={paymentTransfer}
-                        onChange={(e) => setPaymentTransfer(e.target.checked)}
+                        type="radio"
+                        name="orderPaymentMethod"
+                        value="เงินสด"
+                        checked={paymentMethod === 'เงินสด'}
+                        onChange={(e) => setPaymentMethod(e.target.value)}
                       />
-                      เงินโอน
+                      เงินสด
                     </label>
                   </div>
                 </div>
@@ -1933,7 +2143,7 @@ export default function App() {
                   disabled={submittingOrder}
                   style={{ background: '#2e7d32', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold', flex: 1 }}
                 >
-                  {submittingOrder ? 'กำลังบันทึก...' : '✅ ยืนยันบันทึก (Y - Save)'}
+                  {submittingOrder ? 'กำลังบันทึก...' : 'Submit'}
                 </button>
                 <button
                   type="button"
@@ -1941,7 +2151,7 @@ export default function App() {
                   disabled={submittingOrder}
                   style={{ background: '#d32f2f', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold', flex: 1 }}
                 >
-                  ❌ ยกเลิก/กลับไปแก้ไข (N - Back)
+                  Cancel
                 </button>
               </div>
             </div>
@@ -2066,7 +2276,6 @@ export default function App() {
                 <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
                   <thead>
                     <tr style={{ background: '#b2dfdb' }}>
-                      <th>SKU</th>
                       <th>ชื่อสินค้า</th>
                       <th>หน่วย</th>
                       <th>จำนวนรวม Order ที่รอดำเนินการ</th>
@@ -2075,11 +2284,10 @@ export default function App() {
                   </thead>
                   <tbody>
                     {prepareProductSummary.length === 0 ? (
-                      <tr><td colSpan="5" style={{ textAlign: 'center', padding: '16px' }}>ไม่มีรายการสินค้าที่รอดำเนินการ</td></tr>
+                      <tr><td colSpan="4" style={{ textAlign: 'center', padding: '16px' }}>ไม่มีรายการสินค้าที่รอดำเนินการ</td></tr>
                     ) : (
                       prepareProductSummary.map((row) => (
                         <tr key={row.sku}>
-                          <td>{row.sku}</td>
                           <td style={{ fontWeight: 'bold' }}>{row.name}</td>
                           <td style={{ textAlign: 'center' }}>{row.unit} {formatStockParens(row.sku)}</td>
                           <td style={{ textAlign: 'center', fontWeight: 'bold' }}>{row.totalQty}</td>
@@ -2140,7 +2348,6 @@ export default function App() {
                   <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
                     <thead>
                       <tr style={{ background: '#ffe0b2' }}>
-                        <th>SKU</th>
                         <th>ชื่อสินค้า</th>
                         <th>ราคา (บาท)</th>
                         <th style={{ width: '100px' }}>จำนวนใหม่</th>
@@ -2151,7 +2358,6 @@ export default function App() {
                         const unitPrice = getEffectiveUnitPrice(p, editOrderCustomer)
                         return (
                           <tr key={p.sku}>
-                            <td>{p.sku}</td>
                             <td>{p.name}</td>
                             <td style={{ textAlign: 'right' }}>{unitPrice.toLocaleString()}</td>
                             <td style={{ textAlign: 'center' }}>
@@ -2203,19 +2409,23 @@ export default function App() {
                     <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' }}>
                         <input
-                          type="checkbox"
-                          checked={editOrderPaymentCash}
-                          onChange={(e) => setEditOrderPaymentCash(e.target.checked)}
+                          type="radio"
+                          name="editOrderPaymentMethod"
+                          value="เงินโอน"
+                          checked={editOrderPaymentMethod === 'เงินโอน'}
+                          onChange={(e) => setEditOrderPaymentMethod(e.target.value)}
                         />
-                        เงินสด
+                        เงินโอน
                       </label>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' }}>
                         <input
-                          type="checkbox"
-                          checked={editOrderPaymentTransfer}
-                          onChange={(e) => setEditOrderPaymentTransfer(e.target.checked)}
+                          type="radio"
+                          name="editOrderPaymentMethod"
+                          value="เงินสด"
+                          checked={editOrderPaymentMethod === 'เงินสด'}
+                          onChange={(e) => setEditOrderPaymentMethod(e.target.value)}
                         />
-                        เงินโอน
+                        เงินสด
                       </label>
                     </div>
                   </div>
@@ -2288,7 +2498,6 @@ export default function App() {
 
               {showPackedHistory && (
                 <>
-                  {/* แถบตัวกรองวันที่ */}
                   <div style={{ background: '#f0fdf4', border: '1px solid #86efac', borderRadius: '8px', padding: '12px 14px', marginBottom: '12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -2361,7 +2570,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* แผงกระทบยอดเงินสดปิดวัน (Daily Cash Reconciliation) */}
                   <div style={{ background: '#fffbeb', border: '2px solid #f59e0b', borderRadius: '8px', padding: '14px 16px', marginBottom: '14px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                       <h3 style={{ margin: 0, color: '#92400e', fontSize: '16px' }}>
@@ -2531,7 +2739,6 @@ export default function App() {
                       </button>
                     </div>
 
-                    {/* ตารางประวัติการปิดยอดเงินสดย้อนหลัง */}
                     <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px dashed #fcd34d' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                         <div style={{ fontWeight: 'bold', color: '#78350f', fontSize: '14px' }}>
@@ -2831,7 +3038,7 @@ export default function App() {
       )}
 
       {/* ===================================================================== */}
-      {/* จัดการสินค้า (Product CRUD)                                          */}
+      {/* จัดการสินค้า (Product CRUD & Sorting)                                  */}
       {/* ===================================================================== */}
       {activeTab === 'product' && (
         <div>
@@ -2839,7 +3046,19 @@ export default function App() {
             <h3 style={{ marginTop: 0 }}>
               {isEditingProduct ? `✏️ แก้ไขสินค้า: ${productForm.sku}` : '➕ เพิ่มสินค้าใหม่'}
             </h3>
-            <form onSubmit={handleSaveProduct} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+            <form onSubmit={handleSaveProduct} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>ลำดับที่ (แทรก & เรียงใหม่)</label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={productForm.sort_order}
+                  onChange={(e) => setProductForm({ ...productForm, sort_order: e.target.value })}
+                  placeholder={`ว่าง = ท้ายสุด (${getNextDefaultSortOrder()})`}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', background: '#fff' }}
+                />
+              </div>
               <div>
                 <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>รหัส SKU *</label>
                 <input
@@ -2938,6 +3157,7 @@ export default function App() {
             <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
               <thead>
                 <tr style={{ background: '#e3f2fd' }}>
+                  <th style={{ width: '70px' }}>ลำดับ</th>
                   <th>SKU</th>
                   <th>ชื่อสินค้า</th>
                   <th>หน่วย</th>
@@ -2949,12 +3169,14 @@ export default function App() {
               </thead>
               <tbody>
                 {filteredProducts.length === 0 ? (
-                  <tr><td colSpan="7" style={{ textAlign: 'center', padding: '16px' }}>ไม่พบรายการสินค้า</td></tr>
+                  <tr><td colSpan="8" style={{ textAlign: 'center', padding: '16px' }}>ไม่พบรายการสินค้า</td></tr>
                 ) : (
-                  filteredProducts.map((p) => {
+                  filteredProducts.map((p, idx) => {
                     const isActive = p.is_active !== false
+                    const displayOrder = p.sort_order != null ? p.sort_order : idx + 1
                     return (
                       <tr key={p.sku} style={{ background: isActive ? '#fff' : '#f5f5f5', color: isActive ? '#222' : '#888' }}>
+                        <td style={{ textAlign: 'center', fontWeight: 'bold' }}>{displayOrder}</td>
                         <td>{p.sku}</td>
                         <td style={{ textDecoration: isActive ? 'none' : 'line-through' }}>{p.name}</td>
                         <td>{p.unit} {formatStockParens(p.sku)}</td>
@@ -2969,7 +3191,7 @@ export default function App() {
                           <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>
                             <button
                               type="button"
-                              onClick={() => handleSelectEditProduct(p)}
+                              onClick={() => handleSelectEditProduct(p, idx)}
                               style={{ background: '#ffa000', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
                             >
                               แก้ไข
