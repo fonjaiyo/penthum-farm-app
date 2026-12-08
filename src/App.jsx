@@ -9,6 +9,13 @@ import StockCountManager from './StockCountManager'
 const FRONTEND_TABS = ['order', 'prepare', 'manage_orders', 'pack']
 const BACKEND_TABS = ['product', 'customer', 'expenses', 'assets', 'performance', 'stock', 'bom']
 
+const readableInputStyle = {
+  color: '#111111',
+  backgroundColor: '#ffffff',
+  WebkitTextFillColor: '#111111',
+  opacity: 1
+}
+
 function getLocalTodayInputValue() {
   const now = new Date()
   const offsetMs = now.getTimezoneOffset() * 60000
@@ -1890,7 +1897,7 @@ export default function App() {
                   list="customer-list"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  style={{ width: '100%', padding: '10px', boxSizing: 'border-box', fontSize: '16px' }}
+                  style={{ width: '100%', padding: '10px', boxSizing: 'border-box', fontSize: '16px', ...readableInputStyle }}
                 />
                 <datalist id="customer-list">
                   {activeCustomers.map((cust) => (
@@ -1974,7 +1981,7 @@ export default function App() {
                                   value={quantities[p.sku] || ''}
                                   onChange={(e) => handleQuantityChange(p.sku, e.target.value)}
                                   placeholder="0"
-                                  style={{ width: '56px', padding: '6px 4px', textAlign: 'center', fontSize: '16px', boxSizing: 'border-box' }}
+                                  style={{ width: '56px', padding: '6px 4px', textAlign: 'center', fontSize: '16px', boxSizing: 'border-box', ...readableInputStyle }}
                                 />
                                 <button
                                   type="button"
@@ -2077,7 +2084,16 @@ export default function App() {
                     value={discountAmount}
                     onChange={(e) => setDiscountAmount(e.target.value)}
                     placeholder="0"
-                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box', fontSize: '15px', background: '#fff' }}
+                    style={{
+                      width: '100%',
+                      padding: '9px',
+                      boxSizing: 'border-box',
+                      fontSize: '16px',
+                      fontWeight: 'bold',
+                      border: '1px solid #94a3b8',
+                      borderRadius: '4px',
+                      ...readableInputStyle
+                    }}
                   />
                 </div>
                 <div>
@@ -2089,7 +2105,15 @@ export default function App() {
                     value={discountNote}
                     onChange={(e) => setDiscountNote(e.target.value)}
                     placeholder="ระบุหมายเหตุส่วนลด (ถ้ามี)"
-                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box', fontSize: '15px', background: '#fff' }}
+                    style={{
+                      width: '100%',
+                      padding: '9px',
+                      boxSizing: 'border-box',
+                      fontSize: '15px',
+                      border: '1px solid #94a3b8',
+                      borderRadius: '4px',
+                      ...readableInputStyle
+                    }}
                   />
                 </div>
                 <div style={{ gridColumn: '1 / -1', paddingTop: '6px', borderTop: '1px dashed #ffd54f' }}>
@@ -2173,8 +2197,7 @@ export default function App() {
                     borderRadius: '6px',
                     border: '1px solid #ccc',
                     boxSizing: 'border-box',
-                    background: '#ffffff',
-                    color: '#222222'
+                    ...readableInputStyle
                   }}
                 />
               </div>
@@ -2245,9 +2268,8 @@ export default function App() {
                   borderRadius: '6px',
                   border: '1px solid #ccc',
                   boxSizing: 'border-box',
-                  background: '#ffffff',
-                  color: '#222222',
-                  marginBottom: '12px'
+                  marginBottom: '12px',
+                  ...readableInputStyle
                 }}
               />
               <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
@@ -2301,7 +2323,7 @@ export default function App() {
                                 setShortageInputs(prev => ({ ...prev, [row.sku]: e.target.value }))
                               }
                               placeholder="0"
-                              style={{ width: '80px', padding: '6px', textAlign: 'center', fontSize: '15px' }}
+                              style={{ width: '80px', padding: '6px', textAlign: 'center', fontSize: '15px', ...readableInputStyle }}
                             />
                           </td>
                         </tr>
@@ -2340,7 +2362,7 @@ export default function App() {
                     type="text"
                     value={editOrderCustomer}
                     onChange={(e) => setEditOrderCustomer(e.target.value)}
-                    style={{ width: '100%', padding: '10px', boxSizing: 'border-box', fontSize: '16px' }}
+                    style={{ width: '100%', padding: '10px', boxSizing: 'border-box', fontSize: '16px', ...readableInputStyle }}
                   />
                 </div>
 
@@ -2369,7 +2391,7 @@ export default function App() {
                                   setEditOrderQuantities(prev => ({ ...prev, [p.sku]: e.target.value }))
                                 }
                                 placeholder="0"
-                                style={{ width: '65px', padding: '6px', textAlign: 'center', fontSize: '15px' }}
+                                style={{ width: '65px', padding: '6px', textAlign: 'center', fontSize: '15px', ...readableInputStyle }}
                               />
                             </td>
                           </tr>
@@ -2389,7 +2411,7 @@ export default function App() {
                       value={editOrderDiscount}
                       onChange={(e) => setEditOrderDiscount(e.target.value)}
                       placeholder="0"
-                      style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                      style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                     />
                   </div>
                   <div>
@@ -2399,7 +2421,7 @@ export default function App() {
                       value={editOrderDiscountNote}
                       onChange={(e) => setEditOrderDiscountNote(e.target.value)}
                       placeholder="ระบุหมายเหตุ (ถ้ามี)"
-                      style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                      style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                     />
                   </div>
                   <div style={{ gridColumn: '1 / -1', paddingTop: '8px', borderTop: '1px dashed #ffb74d' }}>
@@ -2457,7 +2479,7 @@ export default function App() {
                   value={orderSearch}
                   onChange={(e) => setOrderSearch(e.target.value)}
                   placeholder="🔍 ค้นหาจากเลขบิล หรือ ชื่อลูกค้า..."
-                  style={{ padding: '9px', width: '280px', maxWidth: '100%', fontSize: '15px' }}
+                  style={{ padding: '9px', width: '280px', maxWidth: '100%', fontSize: '15px', ...readableInputStyle }}
                 />
 
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -2511,7 +2533,7 @@ export default function App() {
                               setShowAllHistoryDates(false)
                               setHistoryDateFrom(e.target.value)
                             }}
-                            style={{ marginLeft: '6px', padding: '5px 8px', borderRadius: '4px', border: '1px solid #86efac', background: '#fff' }}
+                            style={{ marginLeft: '6px', padding: '5px 8px', borderRadius: '4px', border: '1px solid #86efac', ...readableInputStyle }}
                           />
                         </label>
 
@@ -2525,7 +2547,7 @@ export default function App() {
                               setShowAllHistoryDates(false)
                               setHistoryDateTo(e.target.value)
                             }}
-                            style={{ marginLeft: '6px', padding: '5px 8px', borderRadius: '4px', border: '1px solid #86efac', background: '#fff' }}
+                            style={{ marginLeft: '6px', padding: '5px 8px', borderRadius: '4px', border: '1px solid #86efac', ...readableInputStyle }}
                           />
                         </label>
 
@@ -2666,7 +2688,7 @@ export default function App() {
                           value={actualCashCounted}
                           onChange={(e) => setActualCashCounted(e.target.value)}
                           placeholder="กรอกจำนวนเงินสดที่นับได้"
-                          style={{ width: '100%', padding: '7px 8px', fontSize: '16px', fontWeight: 'bold', boxSizing: 'border-box', borderRadius: '4px', border: '1px solid #94a3b8' }}
+                          style={{ width: '100%', padding: '7px 8px', fontSize: '16px', fontWeight: 'bold', boxSizing: 'border-box', borderRadius: '4px', border: '1px solid #94a3b8', ...readableInputStyle }}
                         />
                       </div>
 
@@ -2717,7 +2739,7 @@ export default function App() {
                         value={cashReconcileNote}
                         onChange={(e) => setCashReconcileNote(e.target.value)}
                         placeholder="หมายเหตุสาเหตุผลต่าง (เช่น ทอนเงินผิด, เหรียญตกหล่น, ลูกค้าจ่ายเกิน...)"
-                        style={{ flex: 1, minWidth: '240px', padding: '8px 10px', fontSize: '14px', borderRadius: '5px', border: '1px solid #cbd5e1', background: '#fff' }}
+                        style={{ flex: 1, minWidth: '240px', padding: '8px 10px', fontSize: '14px', borderRadius: '5px', border: '1px solid #cbd5e1', ...readableInputStyle }}
                       />
                       <button
                         type="button"
@@ -2979,7 +3001,7 @@ export default function App() {
                   value={packSearch}
                   onChange={(e) => setPackSearch(e.target.value)}
                   placeholder="🔍 ค้นหาจากเลขบิล หรือ ชื่อลูกค้า..."
-                  style={{ padding: '9px', width: '280px', maxWidth: '100%', fontSize: '15px' }}
+                  style={{ padding: '9px', width: '280px', maxWidth: '100%', fontSize: '15px', ...readableInputStyle }}
                 />
                 <span style={{ fontSize: '13px', color: '#666' }}>
                   * ไม่แสดง Order ที่ของไม่ครบจากขั้นตอน "เตรียมสินค้า" และไม่แสดงบิลที่ยกเลิกหรือแพ็กเสร็จแล้ว
@@ -3056,7 +3078,7 @@ export default function App() {
                   value={productForm.sort_order}
                   onChange={(e) => setProductForm({ ...productForm, sort_order: e.target.value })}
                   placeholder={`ว่าง = ท้ายสุด (${getNextDefaultSortOrder()})`}
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', background: '#fff' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div>
@@ -3067,7 +3089,7 @@ export default function App() {
                   value={productForm.sku}
                   onChange={(e) => setProductForm({ ...productForm, sku: e.target.value })}
                   placeholder="เช่น BEV-005"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', background: isEditingProduct ? '#e0e0e0' : '#fff' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', background: isEditingProduct ? '#e0e0e0' : '#fff', color: '#111111' }}
                 />
               </div>
               <div>
@@ -3077,7 +3099,7 @@ export default function App() {
                   value={productForm.name}
                   onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
                   placeholder="เช่น น้ำเคลสกัดเย็น"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div>
@@ -3087,7 +3109,7 @@ export default function App() {
                   value={productForm.unit}
                   onChange={(e) => setProductForm({ ...productForm, unit: e.target.value })}
                   placeholder="เช่น ขวด, แพ็ค"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div>
@@ -3099,7 +3121,7 @@ export default function App() {
                   value={productForm.selling_price}
                   onChange={(e) => setProductForm({ ...productForm, selling_price: e.target.value })}
                   placeholder="0"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div>
@@ -3111,7 +3133,7 @@ export default function App() {
                   value={productForm.wholesale_price}
                   onChange={(e) => setProductForm({ ...productForm, wholesale_price: e.target.value })}
                   placeholder="ปล่อยว่างถ้าใช้ราคาขาย"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px' }}>
@@ -3141,7 +3163,7 @@ export default function App() {
               value={productSearch}
               onChange={(e) => setProductSearch(e.target.value)}
               placeholder="🔍 ค้นหาจาก SKU หรือ ชื่อสินค้า..."
-              style={{ padding: '9px', width: '280px', maxWidth: '100%', fontSize: '15px' }}
+              style={{ padding: '9px', width: '280px', maxWidth: '100%', fontSize: '15px', ...readableInputStyle }}
             />
             <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
               <input
@@ -3232,7 +3254,7 @@ export default function App() {
                   value={customerForm.name}
                   onChange={(e) => setCustomerForm({ ...customerForm, name: e.target.value })}
                   placeholder="เช่น พี่รำพึง หรือ ร้านสุขภาพ"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div>
@@ -3240,7 +3262,7 @@ export default function App() {
                 <select
                   value={customerForm.customer_type}
                   onChange={(e) => setCustomerForm({ ...customerForm, customer_type: e.target.value })}
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', background: '#fff' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 >
                   <option value="retail">👤 ลูกค้าทั่วไป</option>
                   <option value="partner">🤝 พาร์ทเนอร์ (ราคาพิเศษ)</option>
@@ -3254,7 +3276,7 @@ export default function App() {
                   value={customerForm.phone}
                   onChange={(e) => setCustomerForm({ ...customerForm, phone: e.target.value })}
                   placeholder="เช่น 081-234-5678"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div style={{ gridColumn: '1 / -1' }}>
@@ -3264,7 +3286,7 @@ export default function App() {
                   onChange={(e) => setCustomerForm({ ...customerForm, address: e.target.value })}
                   placeholder="บ้านเลขที่, ถนน, ตำบล, อำเภอ, จังหวัด, รหัสไปรษณีย์"
                   rows="2"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div>
@@ -3274,7 +3296,7 @@ export default function App() {
                   value={customerForm.note}
                   onChange={(e) => setCustomerForm({ ...customerForm, note: e.target.value })}
                   placeholder="เช่น ส่งวันจันทร์/พฤหัส"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px' }}>
@@ -3304,7 +3326,7 @@ export default function App() {
               value={customerSearch}
               onChange={(e) => setCustomerSearch(e.target.value)}
               placeholder="🔍 ค้นหาจากชื่อ หรือ เบอร์โทร..."
-              style={{ padding: '9px', width: '280px', maxWidth: '100%', fontSize: '15px' }}
+              style={{ padding: '9px', width: '280px', maxWidth: '100%', fontSize: '15px', ...readableInputStyle }}
             />
             <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
               <input
@@ -3399,11 +3421,10 @@ export default function App() {
                       width: '100%',
                       padding: '9px',
                       boxSizing: 'border-box',
-                      backgroundColor: '#ffffff',
-                      color: '#111111',
                       fontSize: '15px',
                       borderRadius: '4px',
-                      border: '1px solid #888888'
+                      border: '1px solid #888888',
+                      ...readableInputStyle
                     }}
                   >
                     <option value="" style={{ color: '#111111', backgroundColor: '#ffffff' }}>
@@ -3431,7 +3452,7 @@ export default function App() {
                     value={bomRecipeName}
                     onChange={(e) => setBomRecipeName(e.target.value)}
                     placeholder="เช่น สูตรมาตรฐาน"
-                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box' }}
+                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box', ...readableInputStyle }}
                   />
                 </div>
 
@@ -3444,7 +3465,7 @@ export default function App() {
                     value={bomBatchYield}
                     onChange={(e) => setBomBatchYield(e.target.value)}
                     placeholder="เช่น 7 หรือ 20"
-                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box' }}
+                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box', ...readableInputStyle }}
                   />
                 </div>
 
@@ -3455,7 +3476,7 @@ export default function App() {
                     value={bomNotes}
                     onChange={(e) => setBomNotes(e.target.value)}
                     placeholder="เช่น ยังไม่รวมค่าแรง"
-                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box' }}
+                    style={{ width: '100%', padding: '9px', boxSizing: 'border-box', ...readableInputStyle }}
                   />
                 </div>
               </div>
@@ -3513,10 +3534,9 @@ export default function App() {
                                     style={{
                                       width: '100%',
                                       padding: '6px',
-                                      backgroundColor: '#ffffff',
-                                      color: '#111111',
                                       borderRadius: '4px',
-                                      border: '1px solid #888888'
+                                      border: '1px solid #888888',
+                                      ...readableInputStyle
                                     }}
                                   >
                                     <option value="" style={{ color: '#111111', backgroundColor: '#ffffff' }}>
@@ -3540,10 +3560,9 @@ export default function App() {
                                     style={{
                                       width: '100%',
                                       padding: '6px',
-                                      backgroundColor: '#ffffff',
-                                      color: '#111111',
                                       borderRadius: '4px',
-                                      border: '1px solid #888888'
+                                      border: '1px solid #888888',
+                                      ...readableInputStyle
                                     }}
                                   >
                                     <option value="batch" style={{ color: '#111111', backgroundColor: '#ffffff' }}>
@@ -3562,7 +3581,7 @@ export default function App() {
                                     value={row.qty}
                                     onChange={(e) => handleUpdateBomRow(idx, 'qty', e.target.value)}
                                     placeholder="0"
-                                    style={{ width: '85px', padding: '6px', textAlign: 'right' }}
+                                    style={{ width: '85px', padding: '6px', textAlign: 'right', ...readableInputStyle }}
                                   />
                                 </td>
                                 <td style={{ textAlign: 'center' }}>{mat ? mat.unit : '-'}</td>
@@ -3574,7 +3593,7 @@ export default function App() {
                                     value={row.notes}
                                     onChange={(e) => handleUpdateBomRow(idx, 'notes', e.target.value)}
                                     placeholder="หมายเหตุ..."
-                                    style={{ width: '100%', padding: '6px', boxSizing: 'border-box' }}
+                                    style={{ width: '100%', padding: '6px', boxSizing: 'border-box', ...readableInputStyle }}
                                   />
                                 </td>
                                 <td style={{ textAlign: 'center' }}>
@@ -3629,7 +3648,7 @@ export default function App() {
                   value={materialForm.name}
                   onChange={(e) => setMaterialForm({ ...materialForm, name: e.target.value })}
                   placeholder="เช่น นมสด, โยเกิร์ต"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div>
@@ -3639,7 +3658,7 @@ export default function App() {
                   value={materialForm.unit}
                   onChange={(e) => setMaterialForm({ ...materialForm, unit: e.target.value })}
                   placeholder="เช่น กรัม, cc, ลิตร, ใบ"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div>
@@ -3651,7 +3670,7 @@ export default function App() {
                   value={materialForm.purchase_price}
                   onChange={(e) => setMaterialForm({ ...materialForm, purchase_price: e.target.value })}
                   placeholder="เช่น 100"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div>
@@ -3663,7 +3682,7 @@ export default function App() {
                   value={materialForm.purchase_qty}
                   onChange={(e) => setMaterialForm({ ...materialForm, purchase_qty: e.target.value })}
                   placeholder="เช่น 1000"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div>
@@ -3675,8 +3694,7 @@ export default function App() {
                     width: '100%',
                     padding: '8px',
                     boxSizing: 'border-box',
-                    backgroundColor: '#ffffff',
-                    color: '#111111'
+                    ...readableInputStyle
                   }}
                 >
                   <option value="5101" style={{ color: '#111111', backgroundColor: '#ffffff' }}>
@@ -3694,7 +3712,7 @@ export default function App() {
                   value={materialForm.notes}
                   onChange={(e) => setMaterialForm({ ...materialForm, notes: e.target.value })}
                   placeholder="รายละเอียดเพิ่มเติม"
-                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
                 />
               </div>
               <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px' }}>
