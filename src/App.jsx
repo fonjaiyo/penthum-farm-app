@@ -102,7 +102,7 @@ export default function App() {
   const [quantities, setQuantities] = useState({})
   const [discountAmount, setDiscountAmount] = useState('')
   const [discountNote, setDiscountNote] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState('เงินโอน') // default เป็น เงินโอน
+  const [paymentMethod, setPaymentMethod] = useState('เงินโอน')
   const [markMarketDoneImmediately, setMarkMarketDoneImmediately] = useState(true)
   const [submittingOrder, setSubmittingOrder] = useState(false)
 
@@ -111,12 +111,17 @@ export default function App() {
   const [completedOrderText, setCompletedOrderText] = useState('')
 
   // ==========================================
-  // STATE: 2. เตรียมสินค้า (Prepare Goods)
+  // STATE: 2. เตรียมสินค้า & Partial Shipment
   // ==========================================
   const [shortageInputs, setShortageInputs] = useState({})
   const [prepareResult, setPrepareResult] = useState(null)
   const [confirmingPrepare, setConfirmingPrepare] = useState(false)
-  const [shortageOrderIds, setShortageOrderIds] = useState([])
+  // เก็บผลการจัดสรรจากขั้นตอนเตรียมสินค้า: { [orderId]: { readyItems: [...], backorderItems: [...] } }
+  const [orderAllocations, setOrderAllocations] = useState({})
+  // เก็บการเลือกส่งรายรายการของจ๋ายในหน้าบรรจุสินค้า: { [orderId]: { [rowKey]: { checked: boolean, qty: number } } }
+  const [packSelections, setPackSelections] = useState({})
+  // เก็บยอดแพ็กสำรองใน session กรณีฐานข้อมูลยังไม่มีคอลัมน์ packed_qty
+  const [localPackedQtyMap, setLocalPackedQtyMap] = useState({})
 
   // ==========================================
   // STATE: 3. จัดการคำสั่งซื้อ + กระทบยอดเงินสดปิดวัน
@@ -320,6 +325,19 @@ export default function App() {
     }
   }, [showPackedHistory, showAllHistoryDates, historyDateFrom, historyDateTo, reconcileRecords])
 
+  function getItemPackedQty(item) {
+    if (item?.id && localPackedQtyMap[item.id] !== undefined) {
+      return Number(localPackedQtyMap[item.id]) || 0
+    }
+    return Number(item?.packed_qty) || 0
+  }
+
+  function getItemRemainingQty(item) {
+    const ordered = Number(item?.quantity) || 0
+    const packed = getItemPackedQty(item)
+    return Math.max(0, ordered - packed)
+  }
+
   const availableStockBySku = useMemo(() => {
     const runningByProductId = {}
     const sortedMovements = [...movements].sort(
@@ -397,9 +415,145 @@ export default function App() {
   const activeOrders = orders.filter(o => o.is_cancelled !== true)
   const pendingFulfillmentOrders = activeOrders.filter(o => o.pa_done !== true)
   const packedOrders = activeOrders.filter(o => o.pa_done === true)
-  const packableOrders = pendingFulfillmentOrders.filter(
-    o => !shortageOrderIds.includes(o.id)
-  )
+
+  // คืนรายการ "พร้อมส่งตามระบบ" และ "ค้างส่งตามระบบ" ของบิลนั้น
+  function getOrderSystemAllocation(order) {
+    const alloc = orderAllocations[order.id]
+    if (alloc) {
+      return {
+        readyItems: alloc.readyItems || [],
+        backorderItems: alloc.backorderItems || [],
+        hasPreviouslyPacked: (order.order_items || []).some(it => getItemPackedQty(it) > 0)
+      }
+    }
+
+    const readyItems = []
+    let hasPreviouslyPacked = false
+    ;(order.order_items || []).forEach(item => {
+      const packed = getItemPackedQty(item)
+      if (packed > 0) hasPreviouslyPacked = true
+      const rem = getItemRemainingQty(item)
+      if (rem > 0) {
+        const prod = products.find(p => p.sku === item.product_sku)
+        readyItems.push({
+          itemId: item.id,
+          sku: item.product_sku,
+          name: item.product_name,
+          unit: prod ? prod.unit : 'หน่วย',
+          qty: rem,
+          maxQty: rem,
+          orderedQty: Number(item.quantity) || 0,
+          alreadyPackedQty: packed
+        })
+      }
+    })
+
+    return {
+      readyItems,
+      backorderItems: [],
+      hasPreviouslyPacked
+    }
+  }
+
+  function getPackRowKey(item, idx) {
+    return item.itemId ? `id_${item.itemId}` : `${item.sku}_${idx}`
+  }
+
+  // คืนรายการที่ถูกติ๊กเลือกให้ส่งจริงในรอบนี้ และรายการที่ยังค้างส่ง (รวมตัวที่ไม่ได้ติ๊กส่งรอบนี้ด้วย)
+  function getOrderPackBreakdown(order) {
+    const sysAlloc = getOrderSystemAllocation(order)
+    const orderSelMap = packSelections[order.id] || {}
+
+    const selectedToShipNow = []
+    const heldBackThisRound = []
+
+    sysAlloc.readyItems.forEach((item, idx) => {
+      const key = getPackRowKey(item, idx)
+      const sel = orderSelMap[key]
+      const isChecked = sel ? Boolean(sel.checked) : true
+      const rawQty = sel && sel.qty !== undefined ? Number(sel.qty) : item.qty
+      const shipQty = isChecked ? Math.max(0, Math.min(item.qty, Number.isNaN(rawQty) ? item.qty : rawQty)) : 0
+      const holdQty = Math.max(0, item.qty - shipQty)
+
+      if (isChecked && shipQty > 0) {
+        selectedToShipNow.push({
+          ...item,
+          qty: shipQty
+        })
+      }
+
+      if (holdQty > 0) {
+        heldBackThisRound.push({
+          itemId: item.itemId,
+          sku: item.sku,
+          name: item.name,
+          unit: item.unit,
+          missingQty: holdQty,
+          reason: !isChecked ? 'defer_by_packer' : 'partial_qty'
+        })
+      }
+    })
+
+    const combinedBackorder = [...heldBackThisRound, ...sysAlloc.backorderItems]
+    const isPartial = combinedBackorder.length > 0 || sysAlloc.hasPreviouslyPacked
+
+    return {
+      candidateItems: sysAlloc.readyItems,
+      readyItems: selectedToShipNow,
+      backorderItems: combinedBackorder,
+      isPartial
+    }
+  }
+
+  function handleTogglePackItemCheck(order, item, idx, checked) {
+    const key = getPackRowKey(item, idx)
+    setPackSelections(prev => {
+      const currentOrderMap = prev[order.id] || {}
+      const existing = currentOrderMap[key]
+      const nextQty = existing && Number(existing.qty) > 0 ? Math.min(item.qty, Number(existing.qty)) : item.qty
+      return {
+        ...prev,
+        [order.id]: {
+          ...currentOrderMap,
+          [key]: {
+            checked,
+            qty: nextQty
+          }
+        }
+      }
+    })
+  }
+
+  function handleChangePackItemQty(order, item, idx, nextVal) {
+    const key = getPackRowKey(item, idx)
+    const parsed = Number(nextVal)
+    const clamped = Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(item.qty, parsed))
+    setPackSelections(prev => {
+      const currentOrderMap = prev[order.id] || {}
+      return {
+        ...prev,
+        [order.id]: {
+          ...currentOrderMap,
+          [key]: {
+            checked: clamped > 0,
+            qty: clamped
+          }
+        }
+      }
+    })
+  }
+
+  // บิลที่พร้อมบรรจุในขั้นตอนที่ 4
+  const packableOrders = useMemo(() => {
+    return pendingFulfillmentOrders.filter(o => {
+      const alloc = orderAllocations[o.id]
+      if (alloc) {
+        return alloc.readyItems && alloc.readyItems.length > 0
+      }
+      const remItems = (o.order_items || []).filter(item => getItemRemainingQty(item) > 0)
+      return remItems.length > 0
+    })
+  }, [pendingFulfillmentOrders, orderAllocations, localPackedQtyMap])
 
   // ==========================================
   // LOGIC: 1. บันทึกคำสั่งซื้อ (Create Order)
@@ -543,11 +697,17 @@ export default function App() {
         product_sku: item.product.sku,
         product_name: item.product.name,
         quantity: item.qty,
+        packed_qty: isMarketInstantDone ? item.qty : 0,
         price_unit: item.unitPrice,
         subtotal: item.unitPrice * item.qty
       }))
 
-      const { error: itemError } = await supabase.from('order_items').insert(itemsToInsert)
+      let { error: itemError } = await supabase.from('order_items').insert(itemsToInsert)
+      if (itemError && String(itemError.message || '').includes('packed_qty')) {
+        const fallbackItems = itemsToInsert.map(({ packed_qty, ...rest }) => rest)
+        const retryItems = await supabase.from('order_items').insert(fallbackItems)
+        itemError = retryItems.error
+      }
       if (itemError) throw itemError
 
       let summaryText = `🌱 ฟาร์มเป็นธรรม - ยืนยันคำสั่งซื้อ\n`
@@ -601,7 +761,7 @@ export default function App() {
   }
 
   // ==========================================
-  // LOGIC: 2. เตรียมสินค้า
+  // LOGIC: 2. เตรียมสินค้า & จัดสรรตามยอดของขาดจริง
   // ==========================================
   function buildPrepareProductSummary() {
     const summaryMap = {}
@@ -609,6 +769,9 @@ export default function App() {
     pendingFulfillmentOrders.forEach(order => {
       if (!order.order_items) return
       order.order_items.forEach(item => {
+        const remQty = getItemRemainingQty(item)
+        if (remQty <= 0) return
+
         const sku = item.product_sku
         const productInfo = products.find(p => p.sku === sku)
         const unit = productInfo ? productInfo.unit : 'หน่วย'
@@ -621,11 +784,16 @@ export default function App() {
             totalQty: 0
           }
         }
-        summaryMap[sku].totalQty += Number(item.quantity) || 0
+        summaryMap[sku].totalQty += remQty
       })
     })
 
-    return Object.values(summaryMap).sort((a, b) => a.sku.localeCompare(b.sku))
+    return sortProductsByOrder(
+      Object.values(summaryMap).map(row => {
+        const prod = products.find(p => p.sku === row.sku)
+        return { ...row, sort_order: prod?.sort_order }
+      })
+    )
   }
 
   const prepareProductSummary = buildPrepareProductSummary()
@@ -658,12 +826,6 @@ export default function App() {
         await fetchOrders()
       }
 
-      if (!hasAnyShortage) {
-        setShortageOrderIds([])
-        setPrepareResult('ready')
-        return
-      }
-
       const availableBySku = {}
       prepareProductSummary.forEach(row => {
         const shortQty = shortageBySku[row.sku] || 0
@@ -672,55 +834,88 @@ export default function App() {
 
       const sortedOrdersAsc = [...pendingFulfillmentOrders].sort((a, b) => a.id - b.id)
       const orderShortageList = []
-      const affectedShortOrderIds = []
+      const nextAllocations = {}
 
       sortedOrdersAsc.forEach(order => {
         if (!order.order_items || order.order_items.length === 0) return
 
-        const missingInThisOrder = []
+        const readyItems = []
+        const backorderItems = []
 
         order.order_items.forEach(item => {
-          const sku = item.product_sku
-          const requestedQty = Number(item.quantity) || 0
-          const availableQty = availableBySku[sku] ?? requestedQty
+          const remainingQty = getItemRemainingQty(item)
+          if (remainingQty <= 0) return
 
-          const allocatedQty = Math.min(requestedQty, Math.max(0, availableQty))
+          const sku = item.product_sku
+          const productInfo = products.find(p => p.sku === sku)
+          const unit = productInfo ? productInfo.unit : 'หน่วย'
+          const availableQty = availableBySku[sku] ?? remainingQty
+
+          const allocatedQty = Math.min(remainingQty, Math.max(0, availableQty))
           availableBySku[sku] = Math.max(0, availableQty - allocatedQty)
 
-          const missingQty = requestedQty - allocatedQty
-          if (missingQty > 0) {
-            const productInfo = products.find(p => p.sku === sku)
-            missingInThisOrder.push({
+          const missingQty = remainingQty - allocatedQty
+
+          if (allocatedQty > 0) {
+            readyItems.push({
+              itemId: item.id,
               sku,
               name: item.product_name,
-              unit: productInfo ? productInfo.unit : 'หน่วย',
+              unit,
+              qty: allocatedQty,
+              maxQty: allocatedQty,
+              orderedQty: Number(item.quantity) || 0,
+              alreadyPackedQty: getItemPackedQty(item)
+            })
+          }
+
+          if (missingQty > 0) {
+            backorderItems.push({
+              itemId: item.id,
+              sku,
+              name: item.product_name,
+              unit,
               missingQty
             })
           }
         })
 
-        if (missingInThisOrder.length > 0) {
-          affectedShortOrderIds.push(order.id)
+        nextAllocations[order.id] = {
+          readyItems,
+          backorderItems
+        }
+
+        if (backorderItems.length > 0) {
           orderShortageList.push({
             orderId: order.id,
             customerName: order.customer_name,
-            items: missingInThisOrder
+            readyCount: readyItems.length,
+            items: backorderItems
           })
         }
       })
 
-      setShortageOrderIds(affectedShortOrderIds)
+      setOrderAllocations(nextAllocations)
+      setPackSelections({})
 
-      let msgText = `🌱 ฟาร์มเป็นธรรม - แจ้งรายการสินค้าที่ขาด\n`
+      if (!hasAnyShortage) {
+        setPrepareResult('ready')
+        return
+      }
+
+      let msgText = `🌱 ฟาร์มเป็นธรรม - แจ้งรายการสินค้าที่ขาดจริง\n`
       msgText += `------------------------------------\n`
       orderShortageList.forEach(entry => {
-        msgText += `🧾 Order #${entry.orderId} | ลูกค้า: ${entry.customerName}\n`
+        msgText += `🧾 Order #${entry.orderId} | ลูกค้า: ${entry.customerName}`
+        msgText += entry.readyCount > 0
+          ? ` (ส่งตัวที่พร้อมก่อนได้ ${entry.readyCount} รายการ)\n`
+          : ` (รอของเข้าทั้งหมด)\n`
         entry.items.forEach((m, idx) => {
-          msgText += `   ${idx + 1}. ${m.name} (${m.sku}) ขาด ${m.missingQty} ${m.unit}\n`
+          msgText += `   ${idx + 1}. ${m.name} ขาดจริง ${m.missingQty} ${m.unit}\n`
         })
         msgText += `------------------------------------\n`
       })
-      msgText += `🙏 ขออภัยในความไม่สะดวกครับ แอดมินกำลังประสานงานแจ้งลูกค้าครับ`
+      msgText += `🙏 ขออภัยในความไม่สะดวกครับ หากต้องการเลือกส่งเฉพาะบางรายการสามารถติ๊กเลือกได้ในหน้าบรรจุสินค้าครับ`
 
       setPrepareResult({ text: msgText })
     } catch (error) {
@@ -886,6 +1081,46 @@ export default function App() {
     }
   }
 
+  const editableProductsInOrder = useMemo(() => {
+    const existingSkusInEdit = new Set(
+      (editingOrder?.order_items || [])
+        .filter(item => (Number(item.quantity) || 0) > 0)
+        .map(item => item.product_sku)
+    )
+    const extraInactiveProducts = sortProductsByOrder(
+      products.filter(p => p.is_active === false && existingSkusInEdit.has(p.sku))
+    )
+    return [...activeProducts, ...extraInactiveProducts]
+  }, [activeProducts, products, editingOrder])
+
+  const editOrderSelectedCustomerType = getCustomerTypeByName(editOrderCustomer)
+
+  const editOrderSubtotal = useMemo(() => {
+    return editableProductsInOrder.reduce((sum, p) => {
+      const qty = Number(editOrderQuantities[p.sku]) || 0
+      const unitPrice = getEffectiveUnitPrice(p, editOrderCustomer)
+      return sum + (unitPrice * qty)
+    }, 0)
+  }, [editableProductsInOrder, editOrderQuantities, editOrderCustomer])
+
+  const editOrderDiscountNum = Math.max(0, Number(editOrderDiscount) || 0)
+  const editOrderNetTotal = Math.max(0, editOrderSubtotal - editOrderDiscountNum)
+
+  function handleEditOrderQuantityChange(sku, value) {
+    setEditOrderQuantities(prev => ({ ...prev, [sku]: value }))
+  }
+
+  function handleStepEditOrderQuantity(sku, delta) {
+    setEditOrderQuantities(prev => {
+      const currentNum = Number(prev[sku]) || 0
+      const nextNum = Math.max(0, currentNum + delta)
+      return {
+        ...prev,
+        [sku]: nextNum > 0 ? String(nextNum) : ''
+      }
+    })
+  }
+
   function handleStartEditOrder(order) {
     if (order.is_cancelled) return
     setEditingOrder(order)
@@ -898,7 +1133,7 @@ export default function App() {
     const initialQty = {}
     if (order.order_items) {
       order.order_items.forEach(item => {
-        initialQty[item.product_sku] = item.quantity
+        initialQty[item.product_sku] = item.quantity > 0 ? String(item.quantity) : ''
       })
     }
     setEditOrderQuantities(initialQty)
@@ -912,11 +1147,11 @@ export default function App() {
 
     const trimmedCust = editOrderCustomer.trim()
     if (!trimmedCust) {
-      setMessage('❌ กรุณากรอกชื่อลูกค้าครับ')
+      openAlertModal('ข้อมูลยังไม่ครบ', 'กรุณากรอกชื่อลูกค้าครับ')
       return
     }
 
-    const updatedItems = products
+    const updatedItems = editableProductsInOrder
       .map(p => ({
         product: p,
         qty: Number(editOrderQuantities[p.sku]) || 0,
@@ -925,7 +1160,7 @@ export default function App() {
       .filter(item => item.qty > 0)
 
     if (updatedItems.length === 0) {
-      setMessage('❌ บิลต้องมีสินค้าอย่างน้อย 1 รายการครับ')
+      openAlertModal('ข้อมูลยังไม่ครบ', 'บิลต้องมีสินค้าอย่างน้อย 1 รายการครับ')
       return
     }
 
@@ -936,6 +1171,11 @@ export default function App() {
     const newDiscount = Math.max(0, Number(editOrderDiscount) || 0)
     const newTotal = Math.max(0, newSubtotal - newDiscount)
     const newPaymentLabel = editOrderPaymentMethod === 'เงินสด' ? 'เงินสด' : 'เงินโอน'
+
+    const oldPackedBySku = {}
+    ;(editingOrder.order_items || []).forEach(oldItem => {
+      oldPackedBySku[oldItem.product_sku] = getItemPackedQty(oldItem)
+    })
 
     try {
       setSavingEditOrder(true)
@@ -972,19 +1212,43 @@ export default function App() {
         .eq('order_id', editingOrder.id)
       if (deleteItemsError) throw deleteItemsError
 
-      const newItemsPayload = updatedItems.map(item => ({
-        order_id: editingOrder.id,
-        product_sku: item.product.sku,
-        product_name: item.product.name,
-        quantity: item.qty,
-        price_unit: item.unitPrice,
-        subtotal: item.unitPrice * item.qty
-      }))
+      const newItemsPayload = updatedItems.map(item => {
+        const preservedPacked = Math.min(item.qty, oldPackedBySku[item.product.sku] || 0)
+        return {
+          order_id: editingOrder.id,
+          product_sku: item.product.sku,
+          product_name: item.product.name,
+          quantity: item.qty,
+          packed_qty: preservedPacked,
+          price_unit: item.unitPrice,
+          subtotal: item.unitPrice * item.qty
+        }
+      })
 
-      const { error: insertItemsError } = await supabase
+      let { error: insertItemsError } = await supabase
         .from('order_items')
         .insert(newItemsPayload)
+
+      if (insertItemsError && String(insertItemsError.message || '').includes('packed_qty')) {
+        const fallbackInsertItems = newItemsPayload.map(({ packed_qty, ...rest }) => rest)
+        const retryIns = await supabase
+          .from('order_items')
+          .insert(fallbackInsertItems)
+        insertItemsError = retryIns.error
+      }
+
       if (insertItemsError) throw insertItemsError
+
+      setOrderAllocations(prev => {
+        const next = { ...prev }
+        delete next[editingOrder.id]
+        return next
+      })
+      setPackSelections(prev => {
+        const next = { ...prev }
+        delete next[editingOrder.id]
+        return next
+      })
 
       setMessage(`✅ แก้ไขบิล #${editingOrder.id} ของ "${trimmedCust}" เรียบร้อยแล้ว!`)
       setEditingOrder(null)
@@ -1016,7 +1280,16 @@ export default function App() {
       if (printingOrder && printingOrder.id === order.id) {
         setPrintingOrder(null)
       }
-      setShortageOrderIds(prev => prev.filter(id => id !== order.id))
+      setOrderAllocations(prev => {
+        const next = { ...prev }
+        delete next[order.id]
+        return next
+      })
+      setPackSelections(prev => {
+        const next = { ...prev }
+        delete next[order.id]
+        return next
+      })
       setMessage(`🚫 ยกเลิก Order #${order.id} แบบถาวรเรียบร้อยแล้วครับ`)
       await fetchOrders()
     } catch (error) {
@@ -1024,14 +1297,14 @@ export default function App() {
     }
   }
 
-  function handleOpenPackingSlip(order) {
-    setPrintingOrder(order)
+  function handleOpenPackingSlip(order, mode = 'current') {
+    setPrintingOrder({ ...order, _slipMode: mode })
     setMessage('')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   // ==========================================
-  // LOGIC: 4. บรรจุสินค้า & Packing List
+  // LOGIC: 4. บรรจุสินค้า & Packing List (เลือกรายการ/จำนวนส่งรายบิลได้ตรงๆ)
   // ==========================================
   const filteredPackableOrders = packableOrders.filter(o =>
     o.customer_name.toLowerCase().includes(packSearch.toLowerCase()) ||
@@ -1050,13 +1323,75 @@ export default function App() {
 
   async function handleMarkPackedDone(order) {
     try {
+      const breakdown = getOrderPackBreakdown(order)
+      if (breakdown.readyItems.length === 0) {
+        openAlertModal('ยังไม่ได้เลือกรายการส่ง', 'กรุณาติ๊กเลือกรายการสินค้าที่จะส่งในรอบนี้อย่างน้อย 1 รายการครับ')
+        return
+      }
+
+      const readyMapByItemId = {}
+      const readyMapBySku = {}
+
+      breakdown.readyItems.forEach(r => {
+        if (r.itemId) readyMapByItemId[r.itemId] = (readyMapByItemId[r.itemId] || 0) + r.qty
+        readyMapBySku[r.sku] = (readyMapBySku[r.sku] || 0) + r.qty
+      })
+
+      let allItemsCompleted = true
+      const nextLocalMap = { ...localPackedQtyMap }
+
+      for (const item of order.order_items || []) {
+        const currentPacked = getItemPackedQty(item)
+        const shippedThisRound = item.id && readyMapByItemId[item.id] !== undefined
+          ? readyMapByItemId[item.id]
+          : (readyMapBySku[item.product_sku] || 0)
+        const updatedPacked = Math.min(Number(item.quantity) || 0, currentPacked + shippedThisRound)
+
+        if (updatedPacked < (Number(item.quantity) || 0)) {
+          allItemsCompleted = false
+        }
+
+        if (item.id) {
+          nextLocalMap[item.id] = updatedPacked
+          const { error: itemUpdErr } = await supabase
+            .from('order_items')
+            .update({ packed_qty: updatedPacked })
+            .eq('id', item.id)
+          if (itemUpdErr && !String(itemUpdErr.message || '').includes('packed_qty')) {
+            throw itemUpdErr
+          }
+        }
+      }
+
+      setLocalPackedQtyMap(nextLocalMap)
+
+      const nextStatus = allItemsCompleted ? 'Packed' : 'Partial Packed'
       const { error } = await supabase
         .from('orders')
-        .update({ pa_done: true, status: 'Packed' })
+        .update({
+          pa_done: allItemsCompleted,
+          status: nextStatus
+        })
         .eq('id', order.id)
       if (error) throw error
+
+      setOrderAllocations(prev => {
+        const next = { ...prev }
+        delete next[order.id]
+        return next
+      })
+      setPackSelections(prev => {
+        const next = { ...prev }
+        delete next[order.id]
+        return next
+      })
+
       setPrintingOrder(null)
-      setMessage(`📦 แพ็ก Order #${order.id} (${order.customer_name}) เสร็จเรียบร้อยแล้ว (ดูย้อนหลังหรือ Reprint ได้ในประวัติบิลที่แพ็กเสร็จ)`)
+      if (allItemsCompleted) {
+        setMessage(`📦 แพ็ก Order #${order.id} (${order.customer_name}) ครบทุกรายการเรียบร้อยแล้ว!`)
+      } else {
+        setMessage(`📦 แพ็กส่งบางส่วน (Partial Shipment) ของ Order #${order.id} (${order.customer_name}) เรียบร้อยแล้ว! รายการที่ยังไม่ส่งจะค้างอยู่ในบิลเพื่อรอรอบถัดไป`)
+      }
       await fetchOrders()
     } catch (error) {
       setMessage('❌ อัปเดตสถานะแพ็กไม่สำเร็จ: ' + error.message)
@@ -1561,80 +1896,125 @@ export default function App() {
     color: activeTab === tabKey ? '#ffffff' : '#333333'
   })
 
-  const renderPackingSlipView = (order) => (
-    <div style={{ background: '#ffffff', padding: '24px', borderRadius: '8px', border: '2px solid #333', color: '#111', marginBottom: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #333', paddingBottom: '12px', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
-        <div>
-          <h2 style={{ margin: 0 }}>
-            📦 PACKING LIST {order.pa_done ? '(REPRINT)' : ''} - ฟาร์มเป็นธรรม
-          </h2>
-          <p style={{ margin: '4px 0 0 0', fontSize: '14px' }}>
-            <b>Order No:</b> #{order.id} &nbsp;|&nbsp;
-            <b>วันที่สั่ง:</b> {order.created_at ? new Date(order.created_at).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' }) : '-'}
-          </p>
-        </div>
-        <div className="no-print" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            style={{ background: '#1565c0', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}
-          >
-            🖨️ พิมพ์หน้านี้ (Print)
-          </button>
-          {!order.pa_done && (
+  const renderPackingSlipView = (order) => {
+    const isReprint = order._slipMode === 'reprint' || order.pa_done === true
+    const breakdown = getOrderPackBreakdown(order)
+    const slipRows = isReprint
+      ? (order.order_items || []).map(item => {
+          const prod = products.find(p => p.sku === item.product_sku)
+          return {
+            sku: item.product_sku,
+            name: item.product_name,
+            qty: item.quantity,
+            unit: prod ? prod.unit : '',
+            orderedQty: item.quantity
+          }
+        })
+      : breakdown.readyItems
+
+    return (
+      <div style={{ background: '#ffffff', padding: '24px', borderRadius: '8px', border: '2px solid #333', color: '#111', marginBottom: '20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #333', paddingBottom: '12px', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
+          <div>
+            <h2 style={{ margin: 0 }}>
+              📦 PACKING LIST {isReprint ? '(REPRINT)' : breakdown.isPartial ? '(ส่งบางส่วน / PARTIAL)' : ''} - ฟาร์มเป็นธรรม
+            </h2>
+            <p style={{ margin: '4px 0 0 0', fontSize: '14px' }}>
+              <b>Order No:</b> #{order.id} &nbsp;|&nbsp;
+              <b>วันที่สั่ง:</b> {order.created_at ? new Date(order.created_at).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' }) : '-'}
+            </p>
+          </div>
+          <div className="no-print" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
               type="button"
-              onClick={() => handleMarkPackedDone(order)}
-              style={{ background: '#2e7d32', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}
+              onClick={() => window.print()}
+              style={{ background: '#1565c0', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}
             >
-              ✅ แพ็กเสร็จแล้ว
+              🖨️ พิมพ์หน้านี้ (Print)
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setPrintingOrder(null)}
-            style={{ background: '#757575', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}
-          >
-            ปิด
-          </button>
+            {!isReprint && (
+              <button
+                type="button"
+                onClick={() => handleMarkPackedDone(order)}
+                disabled={breakdown.readyItems.length === 0}
+                style={{
+                  background: breakdown.readyItems.length === 0 ? '#9ca3af' : '#2e7d32',
+                  color: '#fff',
+                  border: 'none',
+                  padding: '8px 16px',
+                  borderRadius: '5px',
+                  cursor: breakdown.readyItems.length === 0 ? 'not-allowed' : 'pointer',
+                  fontWeight: 'bold'
+                }}
+              >
+                {breakdown.backorderItems.length > 0 ? '✅ แพ็กส่วนที่เลือกส่งแล้ว' : '✅ แพ็กเสร็จแล้ว'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setPrintingOrder(null)}
+              style={{ background: '#757575', color: '#fff', border: 'none', padding: '8px 14px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}
+            >
+              ปิด
+            </button>
+          </div>
         </div>
-      </div>
 
-      <div style={{ background: '#fafafa', padding: '14px', borderRadius: '6px', border: '1px solid #ddd', marginBottom: '18px' }}>
-        <p style={{ margin: '4px 0' }}><b>ชื่อลูกค้า:</b> {order.customer_name}</p>
-        <p style={{ margin: '4px 0' }}><b>เบอร์โทร:</b> {getCustomerPhoneByName(order.customer_name)}</p>
-        <p style={{ margin: '4px 0' }}><b>ที่อยู่จัดส่ง:</b> {getCustomerAddressByName(order.customer_name)}</p>
-      </div>
+        <div style={{ background: '#fafafa', padding: '14px', borderRadius: '6px', border: '1px solid #ddd', marginBottom: '18px' }}>
+          <p style={{ margin: '4px 0' }}><b>ชื่อลูกค้า:</b> {order.customer_name}</p>
+          <p style={{ margin: '4px 0' }}><b>เบอร์โทร:</b> {getCustomerPhoneByName(order.customer_name)}</p>
+          <p style={{ margin: '4px 0' }}><b>ที่อยู่จัดส่ง:</b> {getCustomerAddressByName(order.customer_name)}</p>
+        </div>
 
-      <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
-        <thead>
-          <tr style={{ background: '#eeeeee' }}>
-            <th style={{ width: '60px' }}>ลำดับ</th>
-            <th>รายการสินค้า</th>
-            <th style={{ width: '120px' }}>จำนวน</th>
-          </tr>
-        </thead>
-        <tbody>
-          {order.order_items && order.order_items.length > 0 ? (
-            order.order_items.map((item, idx) => {
-              const prod = products.find(p => p.sku === item.product_sku)
-              return (
+        <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
+          <thead>
+            <tr style={{ background: '#eeeeee' }}>
+              <th style={{ width: '60px' }}>ลำดับ</th>
+              <th>รายการสินค้า (รอบนี้)</th>
+              <th style={{ width: '150px' }}>จำนวนส่งรอบนี้</th>
+            </tr>
+          </thead>
+          <tbody>
+            {slipRows.length > 0 ? (
+              slipRows.map((item, idx) => (
                 <tr key={idx}>
                   <td style={{ textAlign: 'center' }}>{idx + 1}</td>
-                  <td style={{ fontWeight: 'bold' }}>{item.product_name}</td>
+                  <td style={{ fontWeight: 'bold' }}>
+                    {item.name}
+                    {!isReprint && item.orderedQty > item.qty && (
+                      <span style={{ marginLeft: '8px', fontSize: '12px', color: '#b45309', fontWeight: 'normal' }}>
+                        (สั่งทั้งหมด {item.orderedQty} {item.unit})
+                      </span>
+                    )}
+                  </td>
                   <td style={{ textAlign: 'center', fontWeight: 'bold' }}>
-                    {item.quantity} {prod ? prod.unit : ''}
+                    {item.qty} {item.unit}
                   </td>
                 </tr>
-              )
-            })
-          ) : (
-            <tr><td colSpan="3" style={{ textAlign: 'center' }}>ไม่มีรายการสินค้า</td></tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-  )
+              ))
+            ) : (
+              <tr><td colSpan="3" style={{ textAlign: 'center' }}>ยังไม่ได้เลือกรายการสินค้าที่จะส่งในรอบนี้</td></tr>
+            )}
+          </tbody>
+        </table>
+
+        {!isReprint && breakdown.backorderItems.length > 0 && (
+          <div style={{ marginTop: '16px', padding: '12px 14px', borderRadius: '6px', background: '#fffbeb', border: '1px solid #f59e0b' }}>
+            <div style={{ fontWeight: 'bold', color: '#92400e', marginBottom: '6px' }}>
+              ⏳ รายการที่ค้างส่งรอบถัดไป (ยังไม่รวมในใบแพ็กนี้):
+            </div>
+            <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '14px', color: '#78350f' }}>
+              {breakdown.backorderItems.map((b, idx) => (
+                <li key={idx}>
+                  {b.name} ค้างส่ง {b.missingQty} {b.unit}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    )
+  }
 
   const bomCostSummary = calculateBomCosts()
 
@@ -1647,7 +2027,6 @@ export default function App() {
         }
       `}</style>
 
-      {/* Modal Pop-up แจ้งเตือน */}
       {popupModal && (
         <div
           className="no-print"
@@ -1707,7 +2086,6 @@ export default function App() {
             <span style={{ fontSize: '13px', color: '#666' }}>ระบบจัดการคำสั่งซื้อและบรรจุสินค้า</span>
           </div>
 
-          {/* ปุ่มสลับ Sheet ด้านบนแถบเมนู */}
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
             <button
               type="button"
@@ -2227,13 +2605,13 @@ export default function App() {
       )}
 
       {/* ===================================================================== */}
-      {/* 2. เตรียมสินค้า                                                       */}
+      {/* 2. เตรียมสินค้า (กรอกของขาดจริงได้ตรงๆ)                              */}
       {/* ===================================================================== */}
       {activeTab === 'prepare' && (
         <div style={{ background: '#e0f2f1', padding: '20px', borderRadius: '8px', border: '2px solid #00796b' }}>
-          <h2 style={{ marginTop: 0, color: '#004d40' }}>📦 เตรียมสินค้า (ตรวจสอบยอดรวมและของที่ขาด)</h2>
+          <h2 style={{ marginTop: 0, color: '#004d40' }}>📦 เตรียมสินค้า (ตรวจสอบยอดรวมและของที่ขาดจริง)</h2>
           <p style={{ color: '#333', marginTop: 0 }}>
-            รวมยอดสินค้าเฉพาะ Order ที่ยังไม่แพ็กเสร็จและยังไม่ยกเลิก เพื่อให้ตรวจเช็กของและหยิบของได้ในขั้นตอนเดียว
+            กรอกจำนวนสินค้าที่ <b>ขาดจริง</b> ตามหน้างานได้เลย หากต้องการส่งเฉพาะบางรายการหรือยังไม่ส่งบางตัวในรอบนี้ สามารถติ๊กเลือกในหน้า <b>4. บรรจุสินค้า</b> ได้โดยตรงครับ
           </p>
 
           {prepareResult === 'ready' ? (
@@ -2251,10 +2629,10 @@ export default function App() {
           ) : prepareResult && prepareResult.text ? (
             <div style={{ background: '#ffffff', padding: '18px', borderRadius: '8px', border: '1px solid #ccc' }}>
               <h3 style={{ marginTop: 0, color: '#c62828' }}>
-                ⚠️ พบรายการสินค้าที่ขาด (จัดสรรของให้ Order ที่สั่งก่อนตามลำดับ)
+                ⚠️ พบรายการสินค้าที่ขาดจริง (จัดสรรของให้ Order ที่สั่งก่อนตามลำดับ)
               </h3>
               <p style={{ fontSize: '14px', color: '#555' }}>
-                Order ที่ของไม่ครบจะถูกกันไว้และยังไม่แสดงในหน้าบรรจุสินค้าจนกว่าจะมีของครบครับ
+                ไปที่หน้า <b>4. บรรจุสินค้า ({packableOrders.length})</b> เพื่อติ๊กเลือกรายการ/จำนวนที่จะส่งในรอบนี้ได้เลยครับ
               </p>
               <textarea
                 readOnly
@@ -2285,6 +2663,13 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => { setPrepareResult(null); setActiveTab('pack') }}
+                  style={{ background: '#5d4037', color: '#ffffff', padding: '11px 20px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' }}
+                >
+                  ไปหน้าบรรจุสินค้า ({packableOrders.length}) ➔
+                </button>
+                <button
+                  type="button"
                   onClick={() => setPrepareResult(null)}
                   style={{ background: '#757575', color: '#ffffff', padding: '11px 18px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' }}
                 >
@@ -2300,8 +2685,8 @@ export default function App() {
                     <tr style={{ background: '#b2dfdb' }}>
                       <th>ชื่อสินค้า</th>
                       <th>หน่วย</th>
-                      <th>จำนวนรวม Order ที่รอดำเนินการ</th>
-                      <th style={{ width: '160px' }}>จำนวนสินค้าที่ขาด</th>
+                      <th>จำนวนรวมที่ค้างส่ง</th>
+                      <th style={{ width: '160px' }}>จำนวนที่ขาดจริง</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2356,43 +2741,123 @@ export default function App() {
             <div style={{ background: '#fff3e0', padding: '20px', borderRadius: '8px', border: '2px solid #ef6c00', marginBottom: '24px' }}>
               <h2 style={{ marginTop: 0, color: '#e65100' }}>✏️ แก้ไขคำสั่งซื้อ บิล #{editingOrder.id}</h2>
               <form onSubmit={handleSaveEditedOrder}>
-                <div style={{ marginBottom: '16px' }}>
-                  <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>ชื่อลูกค้า:</label>
+                <div style={{ background: '#fff', padding: '15px', borderRadius: '8px', marginBottom: '16px', border: '1px solid #ffd599' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                    <label style={{ fontWeight: 'bold' }}>ชื่อลูกค้า:</label>
+                    {editOrderCustomer.trim() && (
+                      <span style={{
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        fontSize: '12px',
+                        fontWeight: 'bold',
+                        background: editOrderSelectedCustomerType === 'partner' ? '#ede7f6' : editOrderSelectedCustomerType === 'market' ? '#e0f2f1' : '#e8f5e9',
+                        color: editOrderSelectedCustomerType === 'partner' ? '#4a148c' : editOrderSelectedCustomerType === 'market' ? '#004d40' : '#1b5e20'
+                      }}>
+                        {getCustomerTypeLabel(editOrderSelectedCustomerType)}
+                        {editOrderSelectedCustomerType === 'partner' ? ' (ใช้ราคา Partner ถ้าตั้งไว้)' : ''}
+                      </span>
+                    )}
+                  </div>
                   <input
                     type="text"
+                    list="edit-customer-list"
                     value={editOrderCustomer}
                     onChange={(e) => setEditOrderCustomer(e.target.value)}
                     style={{ width: '100%', padding: '10px', boxSizing: 'border-box', fontSize: '16px', ...readableInputStyle }}
                   />
+                  <datalist id="edit-customer-list">
+                    {activeCustomers.map((cust) => (
+                      <option key={cust.id} value={cust.name} />
+                    ))}
+                  </datalist>
                 </div>
 
+                <h3>📦 รายการสินค้าพร้อมขาย ({editableProductsInOrder.length} รายการ)</h3>
                 <div style={{ overflowX: 'auto', marginBottom: '16px' }}>
                   <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
                     <thead>
-                      <tr style={{ background: '#ffe0b2' }}>
+                      <tr style={{ background: '#e8f5e9' }}>
                         <th>ชื่อสินค้า</th>
+                        <th>หน่วย</th>
                         <th>ราคา (บาท)</th>
-                        <th style={{ width: '100px' }}>จำนวนใหม่</th>
+                        <th style={{ width: '148px' }}>จำนวนสั่ง</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {products.map((p) => {
+                      {editableProductsInOrder.map((p) => {
                         const unitPrice = getEffectiveUnitPrice(p, editOrderCustomer)
+                        const isUsingWholesale =
+                          editOrderSelectedCustomerType === 'partner' &&
+                          Number(p.wholesale_price) > 0 &&
+                          unitPrice === Number(p.wholesale_price)
                         return (
                           <tr key={p.sku}>
-                            <td>{p.name}</td>
-                            <td style={{ textAlign: 'right' }}>{unitPrice.toLocaleString()}</td>
+                            <td>
+                              {p.name}
+                              {isUsingWholesale && (
+                                <span style={{ marginLeft: '6px', fontSize: '11px', color: '#6a1b9a', fontWeight: 'bold' }}>
+                                  [Partner]
+                                </span>
+                              )}
+                              {p.is_active === false && (
+                                <span style={{ marginLeft: '6px', fontSize: '11px', color: '#c62828', fontWeight: 'bold' }}>
+                                  [ยกเลิกขาย]
+                                </span>
+                              )}
+                            </td>
+                            <td>{p.unit} {formatStockParens(p.sku)}</td>
+                            <td style={{ textAlign: 'right', fontWeight: isUsingWholesale ? 'bold' : 'normal', color: isUsingWholesale ? '#6a1b9a' : 'inherit' }}>
+                              {unitPrice.toLocaleString()}
+                            </td>
                             <td style={{ textAlign: 'center' }}>
-                              <input
-                                type="number"
-                                min="0"
-                                value={editOrderQuantities[p.sku] ?? ''}
-                                onChange={(e) =>
-                                  setEditOrderQuantities(prev => ({ ...prev, [p.sku]: e.target.value }))
-                                }
-                                placeholder="0"
-                                style={{ width: '65px', padding: '6px', textAlign: 'center', fontSize: '15px', ...readableInputStyle }}
-                              />
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepEditOrderQuantity(p.sku, -1)}
+                                  aria-label={`ลดจำนวน ${p.name}`}
+                                  style={{
+                                    width: '32px',
+                                    height: '36px',
+                                    borderRadius: '5px',
+                                    border: '1px solid #cbd5e1',
+                                    background: '#f1f5f9',
+                                    color: '#0f172a',
+                                    fontWeight: 'bold',
+                                    fontSize: '18px',
+                                    lineHeight: 1,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={editOrderQuantities[p.sku] ?? ''}
+                                  onChange={(e) => handleEditOrderQuantityChange(p.sku, e.target.value)}
+                                  placeholder="0"
+                                  style={{ width: '56px', padding: '6px 4px', textAlign: 'center', fontSize: '16px', boxSizing: 'border-box', ...readableInputStyle }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleStepEditOrderQuantity(p.sku, 1)}
+                                  aria-label={`เพิ่มจำนวน ${p.name}`}
+                                  style={{
+                                    width: '32px',
+                                    height: '36px',
+                                    borderRadius: '5px',
+                                    border: '1px solid #86efac',
+                                    background: '#dcfce7',
+                                    color: '#166534',
+                                    fontWeight: 'bold',
+                                    fontSize: '18px',
+                                    lineHeight: 1,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  +
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         )
@@ -2401,9 +2866,11 @@ export default function App() {
                   </table>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+                <div style={{ background: '#fff8e1', padding: '15px', borderRadius: '8px', marginBottom: '16px', border: '1px solid #ffe082', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
                   <div>
-                    <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>ส่วนลดท้ายบิล (บาท):</label>
+                    <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px', color: '#e65100' }}>
+                      🏷️ ส่วนลดท้ายบิล (บาท):
+                    </label>
                     <input
                       type="number"
                       min="0"
@@ -2411,17 +2878,36 @@ export default function App() {
                       value={editOrderDiscount}
                       onChange={(e) => setEditOrderDiscount(e.target.value)}
                       placeholder="0"
-                      style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
+                      style={{
+                        width: '100%',
+                        padding: '9px',
+                        boxSizing: 'border-box',
+                        fontSize: '16px',
+                        fontWeight: 'bold',
+                        border: '1px solid #94a3b8',
+                        borderRadius: '4px',
+                        ...readableInputStyle
+                      }}
                     />
                   </div>
                   <div>
-                    <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>หมายเหตุส่วนลด:</label>
+                    <label style={{ display: 'block', fontWeight: 'bold', marginBottom: '4px' }}>
+                      📝 หมายเหตุส่วนลด:
+                    </label>
                     <input
                       type="text"
                       value={editOrderDiscountNote}
                       onChange={(e) => setEditOrderDiscountNote(e.target.value)}
                       placeholder="ระบุหมายเหตุ (ถ้ามี)"
-                      style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
+                      style={{
+                        width: '100%',
+                        padding: '9px',
+                        boxSizing: 'border-box',
+                        fontSize: '15px',
+                        border: '1px solid #94a3b8',
+                        borderRadius: '4px',
+                        ...readableInputStyle
+                      }}
                     />
                   </div>
                   <div style={{ gridColumn: '1 / -1', paddingTop: '8px', borderTop: '1px dashed #ffb74d' }}>
@@ -2450,6 +2936,20 @@ export default function App() {
                         เงินสด
                       </label>
                     </div>
+                  </div>
+                </div>
+
+                <div style={{ background: '#e8f5e9', padding: '14px 16px', borderRadius: '6px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                  <div>
+                    <span style={{ fontSize: '14px' }}>ยอดรวมสินค้า: <b>{editOrderSubtotal.toLocaleString()}</b> บาท</span>
+                    {editOrderDiscountNum > 0 && (
+                      <span style={{ fontSize: '14px', color: '#c62828', marginLeft: '10px', fontWeight: 'bold' }}>
+                        | ส่วนลด: -{editOrderDiscountNum.toLocaleString()} บาท
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#2e7d32' }}>
+                    ยอดสุทธิใหม่: {editOrderNetTotal.toLocaleString()} บาท
                   </div>
                 </div>
 
@@ -2908,6 +3408,7 @@ export default function App() {
                       filteredManageableOrders.map((o) => {
                         const disc = Number(o.discount_amount) || 0
                         const orderDateObj = o.order_date || o.created_at
+                        const hasPartialSent = !o.pa_done && (o.order_items || []).some(it => getItemPackedQty(it) > 0)
                         return (
                           <tr key={o.id}>
                             <td style={{ textAlign: 'center', fontWeight: 'bold' }}>#{o.id}</td>
@@ -2922,16 +3423,26 @@ export default function App() {
                                 </div>
                               ) : (
                                 <div style={{ fontSize: '11px', color: '#b91c1c', fontWeight: 'normal' }}>
-                                  ❓ ยังไม่ระบุวิธีรับเงิน
+                                  ❓ ยังไม่ระบุช่องทางรับเงิน
                                 </div>
                               )}
                             </td>
                             <td style={{ fontSize: '13px' }}>
                               {o.order_items && o.order_items.length > 0 ? (
                                 <ul style={{ margin: 0, paddingLeft: '16px' }}>
-                                  {o.order_items.map((item, idx) => (
-                                    <li key={idx}>{item.product_name} x {item.quantity}</li>
-                                  ))}
+                                  {o.order_items.map((item, idx) => {
+                                    const packed = getItemPackedQty(item)
+                                    return (
+                                      <li key={idx}>
+                                        {item.product_name} x {item.quantity}
+                                        {!o.pa_done && packed > 0 && (
+                                          <span style={{ marginLeft: '6px', fontSize: '11px', color: '#0369a1', fontWeight: 'bold' }}>
+                                            (ส่งแล้ว {packed})
+                                          </span>
+                                        )}
+                                      </li>
+                                    )
+                                  })}
                                 </ul>
                               ) : '-'}
                             </td>
@@ -2944,8 +3455,12 @@ export default function App() {
                                 </div>
                               )}
                             </td>
-                            <td style={{ textAlign: 'center', fontSize: '13px', fontWeight: 'bold', color: o.pa_done ? '#2e7d32' : '#e65100' }}>
-                              {o.pa_done ? (o.status === 'Completed' ? '🏪 เสร็จสิ้น' : '✅ แพ็กเสร็จแล้ว') : '⏳ รอดำเนินการ'}
+                            <td style={{ textAlign: 'center', fontSize: '13px', fontWeight: 'bold', color: o.pa_done ? '#2e7d32' : hasPartialSent ? '#0369a1' : '#e65100' }}>
+                              {o.pa_done
+                                ? (o.status === 'Completed' ? '🏪 เสร็จสิ้น' : '✅ แพ็กเสร็จแล้ว')
+                                : hasPartialSent
+                                ? '🚚 ส่งบางส่วนแล้ว'
+                                : '⏳ รอดำเนินการ'}
                             </td>
                             <td style={{ textAlign: 'center' }}>
                               <div style={{ display: 'flex', gap: '6px', justifyContent: 'center', flexWrap: 'wrap' }}>
@@ -2959,7 +3474,7 @@ export default function App() {
                                 {o.pa_done && (
                                   <button
                                     type="button"
-                                    onClick={() => handleOpenPackingSlip(o)}
+                                    onClick={() => handleOpenPackingSlip(o, 'reprint')}
                                     style={{ background: '#1565c0', color: '#fff', border: 'none', padding: '6px 10px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
                                   >
                                     🖨️ Reprint
@@ -2987,7 +3502,7 @@ export default function App() {
       )}
 
       {/* ===================================================================== */}
-      {/* 4. บรรจุสินค้า & Packing List                                        */}
+      {/* 4. บรรจุสินค้า & Packing List (ติ๊กเลือกรายการ/จำนวนส่งรอบนี้ได้)   */}
       {/* ===================================================================== */}
       {activeTab === 'pack' && (
         <div>
@@ -3003,8 +3518,8 @@ export default function App() {
                   placeholder="🔍 ค้นหาจากเลขบิล หรือ ชื่อลูกค้า..."
                   style={{ padding: '9px', width: '280px', maxWidth: '100%', fontSize: '15px', ...readableInputStyle }}
                 />
-                <span style={{ fontSize: '13px', color: '#666' }}>
-                  * ไม่แสดง Order ที่ของไม่ครบจากขั้นตอน "เตรียมสินค้า" และไม่แสดงบิลที่ยกเลิกหรือแพ็กเสร็จแล้ว
+                <span style={{ fontSize: '13px', color: '#555' }}>
+                  * ติ๊กเลือกเฉพาะรายการและจำนวนที่จะส่งในรอบนี้ได้ทันที รายการที่ไม่ได้ติ๊กส่งรอบนี้จะค้างรอส่งรอบถัดไปครับ
                 </span>
               </div>
 
@@ -3012,44 +3527,119 @@ export default function App() {
                 <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
                   <thead>
                     <tr style={{ background: '#efebe9' }}>
-                      <th>บิล #</th>
-                      <th>วันที่สั่ง</th>
-                      <th>ลูกค้า</th>
-                      <th>รายการสินค้า</th>
-                      <th style={{ width: '120px' }}>พิมพ์ใบ Pack</th>
+                      <th style={{ width: '95px' }}>บิล #</th>
+                      <th style={{ width: '105px' }}>วันที่สั่ง</th>
+                      <th style={{ width: '135px' }}>ลูกค้า</th>
+                      <th>เลือกรายการที่จะส่งรอบนี้</th>
+                      <th style={{ width: '135px' }}>พิมพ์ใบ Pack</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredPackableOrders.length === 0 ? (
                       <tr><td colSpan="5" style={{ textAlign: 'center', padding: '16px' }}>ไม่มีรายการ Order ที่พร้อมบรรจุสินค้า</td></tr>
                     ) : (
-                      filteredPackableOrders.map((o) => (
-                        <tr key={o.id}>
-                          <td style={{ textAlign: 'center', fontWeight: 'bold' }}>#{o.id}</td>
-                          <td style={{ fontSize: '13px' }}>
-                            {o.created_at ? new Date(o.created_at).toLocaleDateString('th-TH') : '-'}
-                          </td>
-                          <td style={{ fontWeight: 'bold' }}>{o.customer_name}</td>
-                          <td style={{ fontSize: '13px' }}>
-                            {o.order_items && o.order_items.length > 0 ? (
-                              <ul style={{ margin: 0, paddingLeft: '16px' }}>
-                                {o.order_items.map((item, idx) => (
-                                  <li key={idx}>{item.product_name} x {item.quantity}</li>
-                                ))}
-                              </ul>
-                            ) : '-'}
-                          </td>
-                          <td style={{ textAlign: 'center' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenPackingSlip(o)}
-                              style={{ background: '#5d4037', color: '#fff', border: 'none', padding: '6px 14px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-                            >
-                              🖨️ Print
-                            </button>
-                          </td>
-                        </tr>
-                      ))
+                      filteredPackableOrders.map((o) => {
+                        const breakdown = getOrderPackBreakdown(o)
+                        const orderSelMap = packSelections[o.id] || {}
+
+                        return (
+                          <tr key={o.id}>
+                            <td style={{ textAlign: 'center', fontWeight: 'bold' }}>
+                              <div>#{o.id}</div>
+                              {breakdown.isPartial && (
+                                <span style={{ display: 'inline-block', marginTop: '4px', padding: '2px 7px', borderRadius: '999px', background: '#fef3c7', color: '#92400e', fontSize: '11px', fontWeight: 'bold' }}>
+                                  ส่งบางส่วน
+                                </span>
+                              )}
+                            </td>
+                            <td style={{ fontSize: '13px', textAlign: 'center' }}>
+                              {o.created_at ? new Date(o.created_at).toLocaleDateString('th-TH') : '-'}
+                            </td>
+                            <td style={{ fontWeight: 'bold' }}>{o.customer_name}</td>
+                            <td style={{ fontSize: '13px' }}>
+                              {breakdown.candidateItems.length > 0 ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                  {breakdown.candidateItems.map((item, idx) => {
+                                    const key = getPackRowKey(item, idx)
+                                    const sel = orderSelMap[key]
+                                    const isChecked = sel ? Boolean(sel.checked) : true
+                                    const currentQty = isChecked
+                                      ? (sel && sel.qty !== undefined ? Math.max(0, Math.min(item.qty, Number(sel.qty) || 0)) : item.qty)
+                                      : 0
+
+                                    return (
+                                      <label
+                                        key={key}
+                                        style={{
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'space-between',
+                                          gap: '8px',
+                                          padding: '5px 8px',
+                                          borderRadius: '5px',
+                                          background: isChecked ? '#f0fdf4' : '#f8fafc',
+                                          border: isChecked ? '1px solid #86efac' : '1px solid #e2e8f0',
+                                          cursor: 'pointer'
+                                        }}
+                                      >
+                                        <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: isChecked ? 'bold' : 'normal', color: isChecked ? '#111827' : '#64748b' }}>
+                                          <input
+                                            type="checkbox"
+                                            checked={isChecked}
+                                            onChange={(e) => handleTogglePackItemCheck(o, item, idx, e.target.checked)}
+                                          />
+                                          <span>{item.name}</span>
+                                          <span style={{ fontSize: '11px', color: '#6b7280', fontWeight: 'normal' }}>
+                                            (พร้อม {item.qty} {item.unit})
+                                          </span>
+                                        </span>
+
+                                        <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }} onClick={(e) => e.stopPropagation()}>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            max={item.qty}
+                                            disabled={!isChecked}
+                                            value={currentQty}
+                                            onChange={(e) => handleChangePackItemQty(o, item, idx, e.target.value)}
+                                            style={{
+                                              width: '54px',
+                                              padding: '3px 4px',
+                                              textAlign: 'center',
+                                              fontSize: '13px',
+                                              fontWeight: 'bold',
+                                              borderRadius: '4px',
+                                              border: '1px solid #cbd5e1',
+                                              ...readableInputStyle,
+                                              backgroundColor: isChecked ? '#ffffff' : '#f1f5f9'
+                                            }}
+                                          />
+                                          <span style={{ fontSize: '12px' }}>{item.unit}</span>
+                                        </span>
+                                      </label>
+                                    )
+                                  })}
+                                </div>
+                              ) : '-'}
+
+                              {breakdown.backorderItems.length > 0 && (
+                                <div style={{ marginTop: '8px', fontSize: '12px', color: '#b45309' }}>
+                                  ⏳ ค้างส่งรอบถัดไป: {breakdown.backorderItems.map(b => `${b.name} (${b.missingQty} ${b.unit})`).join(', ')}
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenPackingSlip(o, 'current')}
+                                style={{ background: '#5d4037', color: '#fff', border: 'none', padding: '6px 14px', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                              >
+                                🖨️ Print
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })
                     )}
                   </tbody>
                 </table>
