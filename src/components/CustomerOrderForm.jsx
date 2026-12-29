@@ -38,6 +38,16 @@ export default function CustomerOrderForm({ initialChannel }) {
   const [errorMsg, setErrorMsg] = useState('')
   const [createdOrder, setCreatedOrder] = useState(null)
   const [copied, setCopied] = useState(false)
+  const [lightboxImage, setLightboxImage] = useState(null) // { url, title }
+
+  useEffect(() => {
+    if (!lightboxImage) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') setLightboxImage(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [lightboxImage])
 
   useEffect(() => {
     let active = true
@@ -195,6 +205,54 @@ export default function CustomerOrderForm({ initialChannel }) {
 
   return (
     <div style={{ background: '#f3f4f6', minHeight: '100vh', padding: '20px 14px', fontFamily: 'sans-serif' }}>
+      {lightboxImage && (
+        <div
+          onClick={() => setLightboxImage(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.9)',
+            zIndex: 10000,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#fff',
+              padding: '12px',
+              borderRadius: '12px',
+              maxWidth: '92vw',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              alignItems: 'center'
+            }}
+          >
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.title}
+              style={{ maxWidth: '86vw', maxHeight: '76vh', objectFit: 'contain', borderRadius: '8px' }}
+            />
+            <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+              <span style={{ fontWeight: 'bold', color: '#111827', fontSize: '14px' }}>{lightboxImage.title}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                style={{ padding: '6px 14px', borderRadius: '6px', border: 'none', background: '#111827', color: '#fff', fontWeight: 'bold', cursor: 'pointer' }}
+              >
+                ปิด
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <form
         onSubmit={handleSubmit}
         style={{ maxWidth: '740px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px' }}
@@ -242,20 +300,39 @@ export default function CustomerOrderForm({ initialChannel }) {
                   flexWrap: 'wrap'
                 }}
               >
-                <div style={{ flex: '1 1 320px' }}>
-                  <div style={{ fontWeight: 'bold', fontSize: '16px', color: '#111827' }}>{p.name}</div>
-                  {p.description && (
-                    <div style={{ fontSize: '13px', color: '#6b7280', marginTop: '4px', lineHeight: 1.45 }}>
-                      {p.description}
-                    </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: '1 1 320px' }}>
+                  {p.image_url && (
+                    <img
+                      src={p.image_url}
+                      alt={p.name}
+                      onClick={() => setLightboxImage({ url: p.image_url, title: p.name })}
+                      title="คลิกดูรูปใหญ่"
+                      style={{
+                        width: '76px',
+                        height: '76px',
+                        objectFit: 'cover',
+                        borderRadius: '10px',
+                        border: '1px solid #d1d5db',
+                        cursor: 'zoom-in',
+                        flexShrink: 0
+                      }}
+                    />
                   )}
-                  <div style={{ marginTop: '8px', fontWeight: 'bold', color: '#047857', fontSize: '15px' }}>
-                    {Number(p.effective_price).toLocaleString()} บาท
-                    {p.has_channel_override && (
-                      <span style={{ marginLeft: '8px', fontSize: '12px', color: '#9ca3af', textDecoration: 'line-through', fontWeight: 'normal' }}>
-                        {Number(p.base_price).toLocaleString()}
-                      </span>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 'bold', fontSize: '16px', color: '#111827' }}>{p.name}</div>
+                    {p.description && (
+                      <div style={{ fontSize: '13px', color: '#6b7280', marginTop: '4px', lineHeight: 1.45 }}>
+                        {p.description}
+                      </div>
                     )}
+                    <div style={{ marginTop: '8px', fontWeight: 'bold', color: '#047857', fontSize: '15px' }}>
+                      {Number(p.effective_price).toLocaleString()} บาท
+                      {p.has_channel_override && (
+                        <span style={{ marginLeft: '8px', fontSize: '12px', color: '#9ca3af', textDecoration: 'line-through', fontWeight: 'normal' }}>
+                          {Number(p.base_price).toLocaleString()}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
+import { uploadCatalogProductImage } from '../utils/productImageUpload'
 
 export default function CatalogAdminManager({ onOrderConverted }) {
   const [tab, setTab] = useState('menu') // 'menu' | 'orders'
@@ -13,12 +14,24 @@ export default function CatalogAdminManager({ onOrderConverted }) {
   const [statusMsg, setStatusMsg] = useState('')
   const [isErrorMsg, setIsErrorMsg] = useState(false)
   const [busyId, setBusyId] = useState(null)
+  const [uploadingId, setUploadingId] = useState(null)
   const [convertingOrderId, setConvertingOrderId] = useState(null)
+  const [lightboxImage, setLightboxImage] = useState(null) // { url, title }
+  const fileInputRefs = useRef({})
 
   const setNotice = (msg, isErr = false) => {
     setStatusMsg(msg)
     setIsErrorMsg(isErr)
   }
+
+  useEffect(() => {
+    if (!lightboxImage) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') setLightboxImage(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [lightboxImage])
 
   const catalogProductById = useMemo(() => {
     const map = {}
@@ -95,6 +108,31 @@ export default function CatalogAdminManager({ onOrderConverted }) {
   useEffect(() => {
     loadAll()
   }, [])
+
+  const handleUploadProductImage = async (prod, file) => {
+    if (!file) return
+    setUploadingId(prod.id)
+    setNotice('')
+    try {
+      const publicUrl = await uploadCatalogProductImage(file, prod)
+      const { error } = await supabase
+        .from('catalog_products')
+        .update({ image_url: publicUrl, updated_at: new Date().toISOString() })
+        .eq('id', prod.id)
+      if (error) throw error
+
+      setProducts((prev) =>
+        prev.map((item) => (item.id === prod.id ? { ...item, image_url: publicUrl } : item))
+      )
+      setNotice(`อัปโหลดรูป ${prod.sku} · ${prod.name} เรียบร้อยแล้ว`, false)
+    } catch (err) {
+      setNotice(`อัปโหลดรูป ${prod.sku} ไม่สำเร็จ: ${err.message}`, true)
+    } finally {
+      setUploadingId(null)
+      const inputEl = fileInputRefs.current[prod.id]
+      if (inputEl) inputEl.value = ''
+    }
+  }
 
   const toggleExpandOrder = (orderId) => {
     setExpandedOrderIds((prev) => ({ ...prev, [orderId]: !prev[orderId] }))
@@ -391,6 +429,54 @@ export default function CatalogAdminManager({ onOrderConverted }) {
 
   return (
     <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      {lightboxImage && (
+        <div
+          onClick={() => setLightboxImage(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.9)',
+            zIndex: 10000,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#fff',
+              padding: '12px',
+              borderRadius: '12px',
+              maxWidth: '92vw',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              alignItems: 'center'
+            }}
+          >
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.title}
+              style={{ maxWidth: '86vw', maxHeight: '76vh', objectFit: 'contain', borderRadius: '8px' }}
+            />
+            <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+              <span style={{ fontWeight: 'bold', color: '#111827', fontSize: '14px' }}>{lightboxImage.title}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                style={{ padding: '6px 14px', borderRadius: '6px', border: 'none', background: '#111827', color: '#fff', fontWeight: 'bold', cursor: 'pointer' }}
+              >
+                ปิด
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
         <button
           type="button"
@@ -467,7 +553,7 @@ export default function CatalogAdminManager({ onOrderConverted }) {
             const ov = channelPrices.find((r) => r.product_id === p.id && r.channel === channelFilter)
             const currentOverride = ov ? ov.price : p.base_price
             const inputId = `price-${p.id}-${channelFilter}`
-            const isBusy = busyId === p.id
+            const isBusy = busyId === p.id || uploadingId === p.id
             return (
               <div
                 key={p.id}
@@ -483,15 +569,69 @@ export default function CatalogAdminManager({ onOrderConverted }) {
                   gap: '10px'
                 }}
               >
-                <div>
-                  <div style={{ fontWeight: 'bold' }}>
-                    {p.sku} · {p.name}
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#6b7280' }}>
-                    ราคาฐาน: {Number(p.base_price).toLocaleString()} บาท
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  {p.image_url ? (
+                    <img
+                      src={p.image_url}
+                      alt={p.name}
+                      onClick={() => setLightboxImage({ url: p.image_url, title: `${p.sku} · ${p.name}` })}
+                      title="คลิกดูรูปใหญ่"
+                      style={{
+                        width: '64px',
+                        height: '64px',
+                        objectFit: 'cover',
+                        borderRadius: '8px',
+                        border: '1px solid #d1d5db',
+                        cursor: 'zoom-in',
+                        flexShrink: 0
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: '64px',
+                        height: '64px',
+                        borderRadius: '8px',
+                        border: '1px dashed #cbd5e1',
+                        background: '#f8fafc',
+                        color: '#94a3b8',
+                        fontSize: '11px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0
+                      }}
+                    >
+                      ไม่มีรูป
+                    </div>
+                  )}
+                  <div>
+                    <div style={{ fontWeight: 'bold' }}>
+                      {p.sku} · {p.name}
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#6b7280' }}>
+                      ราคาฐาน: {Number(p.base_price).toLocaleString()} บาท
+                    </div>
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <input
+                    ref={(el) => {
+                      fileInputRefs.current[p.id] = el
+                    }}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                    style={{ display: 'none' }}
+                    onChange={(e) => handleUploadProductImage(p, e.target.files?.[0])}
+                  />
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => fileInputRefs.current[p.id]?.click()}
+                    style={{ padding: '6px 10px', borderRadius: '5px', border: '1px solid #047857', background: '#ecfdf5', color: '#065f46', cursor: 'pointer', fontWeight: 'bold' }}
+                  >
+                    {uploadingId === p.id ? 'กำลังอัป...' : p.image_url ? 'เปลี่ยนรูป' : 'อัปโหลดรูป'}
+                  </button>
                   <input
                     type="number"
                     defaultValue={currentOverride}
