@@ -7,6 +7,7 @@ import PerformanceReport from './components/PerformanceReport'
 import StockCountManager from './StockCountManager'
 import CustomerOrderForm from './components/CustomerOrderForm'
 import CatalogAdminManager from './components/CatalogAdminManager'
+import MarketSalesModal from './components/MarketSalesModal'
 
 const FRONTEND_TABS = ['order', 'prepare', 'manage_orders', 'pack']
 const BACKEND_TABS = ['product', 'customer', 'catalog', 'expenses', 'assets', 'performance', 'stock', 'bom']
@@ -74,6 +75,8 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
   const [popupModal, setPopupModal] = useState(null)
+  const [showQrModal, setShowQrModal] = useState(false)
+  const [showMarketModal, setShowMarketModal] = useState(false)
 
   function openAlertModal(title, msg) {
     setPopupModal({ title: title || 'แจ้งเตือน', message: msg })
@@ -222,6 +225,15 @@ export default function App() {
     if (isCustomerOrderRoute) return
     fetchAllData()
   }, [isCustomerOrderRoute])
+
+  useEffect(() => {
+    if (!showQrModal) return
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowQrModal(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showQrModal])
 
   async function fetchAllData() {
     try {
@@ -595,6 +607,98 @@ export default function App() {
     } finally {
       setSubmittingOrder(false)
     }
+  }
+
+  async function handleSaveMarketOrder(payload) {
+    const marketLabel = (payload.customer_name || 'ตลาด').trim()
+    const customerLabel = marketLabel.startsWith('ตลาด') ? marketLabel : `ตลาด - ${marketLabel}`
+    const cashAmt = Math.max(0, Number(payload.cash_amount) || 0)
+    const transferAmt = Math.max(0, Number(payload.transfer_amount) || 0)
+    const receivedTotal = cashAmt + transferAmt
+    const expectedTotal = Math.max(0, Number(payload.expected_amount) || receivedTotal)
+    const diffAmt = Number(payload.diff_amount) || 0
+    const diffLabel = payload.diff_type === 'damage' ? 'ผลต่างจากการเสียหาย' : 'ผลต่างจากการตลาด'
+
+    const paymentLabel =
+      cashAmt > 0 && transferAmt > 0
+        ? 'เงินสด + เงินโอน'
+        : cashAmt > 0
+          ? 'เงินสด'
+          : 'เงินโอน'
+
+    const noteSummary = [
+      `[ตลาด] ${marketLabel}`,
+      `ยอดควรได้ ${expectedTotal.toLocaleString()} บาท`,
+      `เงินสด ${cashAmt.toLocaleString()} / โอน ${transferAmt.toLocaleString()}`,
+      `${diffLabel}: ${diffAmt.toLocaleString()} บาท`,
+      payload.note ? String(payload.note).trim() : ''
+    ]
+      .filter(Boolean)
+      .join(' | ')
+
+    if (!findActiveCustomerByName(customerLabel)) {
+      await supabase
+        .from('customers')
+        .insert([{ name: customerLabel, customer_type: 'market', is_active: true }])
+      await fetchCustomers()
+    }
+
+    const orderPayload = {
+      customer_name: customerLabel,
+      subtotal_amount: expectedTotal,
+      discount_amount: 0,
+      discount_note: noteSummary,
+      total_amount: receivedTotal > 0 ? receivedTotal : expectedTotal,
+      payment_method: paymentLabel,
+      status: 'Completed',
+      vi_done: true,
+      vo_done: false,
+      pi_done: false,
+      pa_done: true,
+      is_cancelled: false
+    }
+
+    let { data: orderData, error: orderError } = await supabase
+      .from('orders')
+      .insert([orderPayload])
+      .select()
+    if (orderError && String(orderError.message || '').includes('payment_method')) {
+      const { payment_method, ...fallbackPayload } = orderPayload
+      const retryRes = await supabase.from('orders').insert([fallbackPayload]).select()
+      orderData = retryRes.data
+      orderError = retryRes.error
+    }
+    if (orderError) throw orderError
+
+    const newOrderId = orderData[0].id
+    const soldItems = (payload.items || []).filter((it) => (Number(it.qty) || 0) > 0)
+
+    if (soldItems.length > 0) {
+      const itemsToInsert = soldItems.map((it) => {
+        const qty = Number(it.qty) || 0
+        const unitPrice = Number(it.unit_price) || 0
+        return {
+          order_id: newOrderId,
+          product_sku: it.sku || String(it.product_id),
+          product_name: it.name,
+          quantity: qty,
+          packed_qty: qty,
+          price_unit: unitPrice,
+          subtotal: unitPrice * qty
+        }
+      })
+
+      let { error: itemError } = await supabase.from('order_items').insert(itemsToInsert)
+      if (itemError && String(itemError.message || '').includes('packed_qty')) {
+        const fallbackItems = itemsToInsert.map(({ packed_qty, ...rest }) => rest)
+        const retryItems = await supabase.from('order_items').insert(fallbackItems)
+        itemError = retryItems.error
+      }
+      if (itemError) throw itemError
+    }
+
+    setMessage(`✅ บันทึกยอดขายตลาด "${customerLabel}" เป็นบิล #${newOrderId} เรียบร้อยแล้ว`)
+    await fetchOrders()
   }
 
   function handleCancelOrder() {
@@ -1250,6 +1354,55 @@ export default function App() {
         </div>
       )}
 
+      {showQrModal && (
+        <div
+          className="no-print"
+          onClick={() => setShowQrModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.96)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10000,
+            padding: '16px'
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setShowQrModal(false)}
+            style={{
+              marginBottom: '14px',
+              padding: '10px 24px',
+              borderRadius: '999px',
+              border: 'none',
+              background: '#ffffff',
+              color: '#111111',
+              fontWeight: 'bold',
+              fontSize: '15px',
+              cursor: 'pointer'
+            }}
+          >
+            ปิดหน้าจอ QR
+          </button>
+          <img
+            src="/qr-payment.png"
+            alt="QR Code รับเงิน"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: '100%',
+              maxHeight: '84vh',
+              width: 'auto',
+              objectFit: 'contain',
+              borderRadius: '12px',
+              background: '#ffffff'
+            }}
+          />
+        </div>
+      )}
+
       <div className="no-print">
         <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
           <div>
@@ -1259,6 +1412,22 @@ export default function App() {
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" onClick={() => handleSwitchSheet('frontend')} style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px', background: '#1b5e20', color: '#ffffff', outline: activeSheet === 'frontend' ? '3px solid #86efac' : 'none' }}>Front end</button>
             <button type="button" onClick={() => handleSwitchSheet('backend')} style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px', background: '#d32f2f', color: '#ffffff', outline: activeSheet === 'backend' ? '3px solid #fca5a5' : 'none' }}>Black end</button>
+            <button
+              type="button"
+              onClick={() => setShowQrModal(true)}
+              style={{
+                padding: '8px 16px',
+                borderRadius: '6px',
+                border: '1px solid #0f766e',
+                cursor: 'pointer',
+                fontWeight: 'bold',
+                fontSize: '14px',
+                background: '#ffffff',
+                color: '#0f766e'
+              }}
+            >
+              QR Code รับเงิน
+            </button>
           </div>
         </header>
 
@@ -1334,7 +1503,25 @@ export default function App() {
               )}
               <div style={{ background: '#e3f2fd', padding: '16px', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                 <h3 style={{ margin: 0, color: '#0d47a1' }}>ยอดรวมสินค้า: {subtotalOrderAmount.toLocaleString()} บาท</h3>
-                <button type="submit" style={{ background: '#1565c0', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}>Submit</button>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowMarketModal(true)}
+                    style={{
+                      background: '#ffffff',
+                      color: '#1b5e20',
+                      border: '2px solid #1b5e20',
+                      padding: '12px 20px',
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                      fontSize: '16px',
+                      fontWeight: 'bold'
+                    }}
+                  >
+                    บันทึกยอดขาย
+                  </button>
+                  <button type="submit" style={{ background: '#1565c0', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}>Submit</button>
+                </div>
               </div>
             </form>
           )}
@@ -1447,7 +1634,6 @@ export default function App() {
             </form>
           ) : (
             <>
-              {/* แถบค้นหา + สลับบิลกำลังดำเนินการ / ประวัติบิลที่แพ็กเสร็จแล้ว */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
                 <input
                   type="text"
@@ -1474,7 +1660,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* ตัวกรองวันที่ + สรุปยอดขายรวม */}
               <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '12px', marginBottom: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '14px' }}>
                   <span>จากวันที่:</span>
@@ -1490,7 +1675,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* กระทบยอดเงินสดปิดวัน */}
               <div style={{ background: '#fffbeb', border: '1px solid #f59e0b', borderRadius: '8px', padding: '14px', marginBottom: '16px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
                   <h3 style={{ margin: 0, color: '#92400e', fontSize: '16px' }}>💵 กระทบยอดเงินสดปิดวัน (เทียบเงินสดในระบบ vs เงินสดนับได้จริงในกระเป๋า)</h3>
@@ -1532,7 +1716,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* ประวัติการปิดยอดเงินสดย้อนหลัง */}
                 <div style={{ marginTop: '14px', borderTop: '1px dashed #d97706', paddingTop: '10px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                     <span style={{ fontSize: '13px', fontWeight: 'bold', color: '#78350f' }}>🧾 ประวัติการปิดยอดเงินสดย้อนหลัง ({reconcileRecords.length} รายการล่าสุด)</span>
@@ -1584,7 +1767,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* ตารางรายการบิล */}
               <div style={{ overflowX: 'auto' }}>
                 <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
                   <thead>
@@ -1829,6 +2011,18 @@ export default function App() {
           <p>ต้นทุนต่อหน่วย: {bomCostSummary.costPerUnit.toFixed(2)} บาท</p>
         </div>
       )}
+
+      <MarketSalesModal
+        isOpen={showMarketModal}
+        onClose={() => setShowMarketModal(false)}
+        catalogItems={activeProducts.map((p) => ({
+          id: p.sku,
+          sku: p.sku,
+          name: p.name,
+          price: Number(p.selling_price) || 0
+        }))}
+        onSubmitMarketOrder={handleSaveMarketOrder}
+      />
     </div>
   )
 }
