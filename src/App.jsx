@@ -2371,18 +2371,160 @@ export default function App() {
             renderPackingSlipView(printingOrder)
           ) : (
             <>
-              <div style={{ marginBottom: '12px' }}>
-                <input type="text" value={packSearch} onChange={(e) => setPackSearch(e.target.value)} placeholder="ค้นหาเลขบิลหรือชื่อลูกค้า..." style={{ padding: '9px', width: '280px', maxWidth: '100%', ...readableInputStyle }} />
-              </div>
-              <p>รายการพร้อมบรรจุ: {filteredPackableOrders.length} บิล</p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {filteredPackableOrders.map(o => (
-                  <div key={o.id} style={{ padding: '12px', border: '1px solid #cbd5e1', borderRadius: '8px', background: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                    <div><b>#{o.id}</b> · {o.customer_name} ({Number(o.total_amount || 0).toLocaleString()} บาท)</div>
-                    <button type="button" onClick={() => handleOpenPackingSlip(o, 'current')} style={{ padding: '7px 14px', borderRadius: '6px', border: 'none', background: '#5d4037', color: '#fff', cursor: 'pointer', fontWeight: 'bold' }}>เปิดใบแพ็ก</button>
+              <div style={{ background: '#efebe9', padding: '14px 16px', borderRadius: '8px', border: '1px solid #bcaaa4', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                <div>
+                  <h2 style={{ margin: 0, color: '#4e342e' }}>📦 บรรจุสินค้า & Packing List</h2>
+                  <div style={{ fontSize: '13px', color: '#5d4037', marginTop: '4px' }}>
+                    ติ๊กเลือกหรือปรับจำนวนที่จะส่งในรอบนี้ได้ ระบบจะแยกของค้างส่ง (Backorder) ให้อัตโนมัติ
                   </div>
-                ))}
+                </div>
+                <input
+                  type="text"
+                  value={packSearch}
+                  onChange={(e) => setPackSearch(e.target.value)}
+                  placeholder="🔍 ค้นหาเลขบิล หรือ ชื่อลูกค้า..."
+                  style={{ padding: '9px 12px', width: '280px', maxWidth: '100%', borderRadius: '6px', border: '1px solid #a1887f', ...readableInputStyle }}
+                />
               </div>
+
+              {filteredPackableOrders.length === 0 ? (
+                <div style={{ background: '#fff', padding: '24px', borderRadius: '8px', border: '1px solid #ddd', textAlign: 'center', color: '#64748b' }}>
+                  ไม่มีรายการคำสั่งซื้อที่รอบรรจุในขณะนี้
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  {filteredPackableOrders.map(order => {
+                    const breakdown = getOrderPackBreakdown(order)
+                    const orderSelMap = packSelections[order.id] || {}
+
+                    return (
+                      <div key={order.id} style={{ background: '#ffffff', border: '1px solid #d7ccc8', borderRadius: '8px', padding: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid #eee', paddingBottom: '10px', marginBottom: '12px' }}>
+                          <div>
+                            <span style={{ fontSize: '17px', fontWeight: 'bold', color: '#3e2723' }}>🧾 Order #{order.id}</span>
+                            <span style={{ marginLeft: '10px', fontWeight: 'bold' }}>{order.customer_name}</span>
+                            <span style={{ marginLeft: '10px', fontSize: '13px', color: '#64748b' }}>
+                              ({Number(order.total_amount || 0).toLocaleString()} บาท · {order.payment_method || '-'})
+                            </span>
+                            {breakdown.isPartial && (
+                              <span style={{ marginLeft: '8px', padding: '2px 8px', borderRadius: '999px', fontSize: '12px', fontWeight: 'bold', background: '#fef3c7', color: '#92400e' }}>
+                                ส่งบางส่วน / มีค้างส่ง
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenPackingSlip(order, 'current')}
+                              style={{ padding: '7px 14px', borderRadius: '6px', border: '1px solid #1565c0', background: '#fff', color: '#1565c0', cursor: 'pointer', fontWeight: 'bold' }}
+                            >
+                              🖨️ เปิดใบแพ็ก
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMarkPackedDone(order)}
+                              disabled={breakdown.readyItems.length === 0}
+                              style={{
+                                padding: '7px 14px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                background: breakdown.readyItems.length === 0 ? '#9ca3af' : '#2e7d32',
+                                color: '#fff',
+                                cursor: breakdown.readyItems.length === 0 ? 'not-allowed' : 'pointer',
+                                fontWeight: 'bold'
+                              }}
+                            >
+                              {breakdown.backorderItems.length > 0 ? '✅ แพ็กส่วนที่เลือกส่งแล้ว' : '✅ แพ็กเสร็จแล้ว'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div style={{ fontSize: '13px', color: '#555', marginBottom: '10px' }}>
+                          <b>ที่อยู่:</b> {getCustomerAddressByName(order.customer_name)} &nbsp;|&nbsp; <b>โทร:</b> {getCustomerPhoneByName(order.customer_name)}
+                        </div>
+
+                        <div style={{ overflowX: 'auto' }}>
+                          <table border="1" cellPadding="7" style={{ width: '100%', borderCollapse: 'collapse', background: '#fafafa', fontSize: '14px' }}>
+                            <thead>
+                              <tr style={{ background: '#efebe9' }}>
+                                <th style={{ width: '60px', textAlign: 'center' }}>ส่งรอบนี้</th>
+                                <th>สินค้า</th>
+                                <th style={{ width: '95px', textAlign: 'center' }}>สั่งทั้งหมด</th>
+                                <th style={{ width: '95px', textAlign: 'center' }}>แพ็กแล้ว</th>
+                                <th style={{ width: '130px', textAlign: 'center' }}>จำนวนส่งรอบนี้</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {breakdown.candidateItems.map((item, idx) => {
+                                const rowKey = getPackRowKey(item, idx)
+                                const sel = orderSelMap[rowKey]
+                                const isChecked = sel ? Boolean(sel.checked) : true
+                                const currentQty = sel && sel.qty !== undefined ? sel.qty : item.qty
+
+                                return (
+                                  <tr key={rowKey} style={{ background: '#fff' }}>
+                                    <td style={{ textAlign: 'center' }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={isChecked}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked
+                                          setPackSelections(prev => ({
+                                            ...prev,
+                                            [order.id]: {
+                                              ...(prev[order.id] || {}),
+                                              [rowKey]: { checked, qty: checked ? (currentQty || item.qty) : 0 }
+                                            }
+                                          }))
+                                        }}
+                                      />
+                                    </td>
+                                    <td><b>{item.name}</b> <span style={{ color: '#64748b', fontSize: '12px' }}>({item.sku})</span></td>
+                                    <td style={{ textAlign: 'center' }}>{item.orderedQty ?? item.qty} {cleanUnitLabel(item.unit)}</td>
+                                    <td style={{ textAlign: 'center' }}>{item.alreadyPackedQty ?? 0}</td>
+                                    <td style={{ textAlign: 'center' }}>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max={item.qty}
+                                        disabled={!isChecked}
+                                        value={isChecked ? currentQty : 0}
+                                        onChange={(e) => {
+                                          const clamped = Math.max(0, Math.min(item.qty, Number(e.target.value) || 0))
+                                          setPackSelections(prev => ({
+                                            ...prev,
+                                            [order.id]: {
+                                              ...(prev[order.id] || {}),
+                                              [rowKey]: { checked: clamped > 0, qty: clamped }
+                                            }
+                                          }))
+                                        }}
+                                        style={{ width: '74px', padding: '5px', textAlign: 'center', ...readableInputStyle }}
+                                      />
+                                    </td>
+                                  </tr>
+                                )
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {breakdown.backorderItems.length > 0 && (
+                          <div style={{ marginTop: '10px', padding: '10px 12px', borderRadius: '6px', background: '#fff7ed', border: '1px solid #fdba74', fontSize: '13px', color: '#9a3412' }}>
+                            <b>⏳ รายการค้างส่ง / รอบถัดไป:</b>{' '}
+                            {breakdown.backorderItems.map((b, i) => (
+                              <span key={`${b.sku}_${i}`}>
+                                {b.name} {b.missingQty} {cleanUnitLabel(b.unit)}
+                                {i < breakdown.backorderItems.length - 1 ? ', ' : ''}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
             </>
           )}
         </div>
