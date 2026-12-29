@@ -9,14 +9,21 @@ import CustomerOrderForm from './components/CustomerOrderForm'
 import CatalogAdminManager from './components/CatalogAdminManager'
 import MarketSalesModal from './components/MarketSalesModal'
 
-const FRONTEND_TABS = ['order', 'prepare', 'manage_orders', 'pack']
+const FRONTEND_TABS = ['order', 'prepare', 'manage_orders', 'pack', 'market_sales']
 const BACKEND_TABS = ['product', 'customer', 'catalog', 'expenses', 'assets', 'performance', 'stock', 'bom']
+const MARKET_DRAFT_STORAGE_KEY = 'penthum_market_sales_draft_v1'
 
 const readableInputStyle = {
   color: '#111111',
   backgroundColor: '#ffffff',
   WebkitTextFillColor: '#111111',
   opacity: 1
+}
+
+function cleanUnitLabel(unit) {
+  const raw = String(unit || '').trim()
+  const cleaned = raw.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim()
+  return cleaned || 'หน่วย'
 }
 
 function getLocalTodayInputValue() {
@@ -58,6 +65,20 @@ function sortProductsByOrder(list) {
   })
 }
 
+function readMarketDraftFromStorage() {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.localStorage.getItem(MARKET_DRAFT_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    return parsed
+  } catch (err) {
+    console.warn('readMarketDraftFromStorage:', err)
+    return null
+  }
+}
+
 export default function App() {
   const isCustomerOrderRoute = useMemo(() => {
     if (typeof window === 'undefined') return false
@@ -75,11 +96,82 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
   const [popupModal, setPopupModal] = useState(null)
+  const [confirmMarketModal, setConfirmMarketModal] = useState(false)
   const [showQrModal, setShowQrModal] = useState(false)
-  const [showMarketModal, setShowMarketModal] = useState(false)
+
+  // ==========================================
+  // STATE: 5. บันทึกยอดขาย (แยกหน้าจอขายตลาด)
+  // ==========================================
+  const [marketMode, setMarketMode] = useState('close') // 'prep' | 'close'
+  const [marketName, setMarketName] = useState('ตลาด')
+  const [marketQuantities, setMarketQuantities] = useState({}) // จำนวนไปขาย
+  const [marketRemainingQuantities, setMarketRemainingQuantities] = useState({}) // จำนวนที่เหลืออยู่
+  const [marketCashAmount, setMarketCashAmount] = useState('')
+  const [marketTransferAmount, setMarketTransferAmount] = useState('')
+  const [marketDiffAmountInput, setMarketDiffAmountInput] = useState('0') // ผลต่างจากการตลาด (default 0)
+  const [marketDamageAmountInput, setMarketDamageAmountInput] = useState('0') // ผลต่างจากการเสียหาย (default 0)
+  const [marketDiffWarning, setMarketDiffWarning] = useState('')
+  const [marketNote, setMarketNote] = useState('')
+  const [marketDraftSavedAt, setMarketDraftSavedAt] = useState('')
+  const [submittingMarketSales, setSubmittingMarketSales] = useState(false)
+  const [showLegacyMarketModal, setShowLegacyMarketModal] = useState(false)
 
   function openAlertModal(title, msg) {
     setPopupModal({ title: title || 'แจ้งเตือน', message: msg })
+  }
+
+  function restoreMarketDraftIfExists(notify = false) {
+    const draft = readMarketDraftFromStorage()
+    if (!draft) return false
+    if (typeof draft.marketName === 'string') setMarketName(draft.marketName)
+    if (draft.marketQuantities && typeof draft.marketQuantities === 'object') setMarketQuantities(draft.marketQuantities)
+    if (draft.marketRemainingQuantities && typeof draft.marketRemainingQuantities === 'object') {
+      setMarketRemainingQuantities(draft.marketRemainingQuantities)
+    }
+    if (draft.marketCashAmount !== undefined) setMarketCashAmount(String(draft.marketCashAmount))
+    if (draft.marketTransferAmount !== undefined) setMarketTransferAmount(String(draft.marketTransferAmount))
+    if (draft.marketDiffAmountInput !== undefined) setMarketDiffAmountInput(String(draft.marketDiffAmountInput))
+    if (draft.marketDamageAmountInput !== undefined) setMarketDamageAmountInput(String(draft.marketDamageAmountInput))
+    if (typeof draft.marketNote === 'string') setMarketNote(draft.marketNote)
+    if (typeof draft.savedAtLabel === 'string') setMarketDraftSavedAt(draft.savedAtLabel)
+    if (notify && draft.savedAtLabel) {
+      setMessage(`📝 กู้คืนร่างยอดขายตลาดที่บันทึกไว้ล่าสุดเมื่อ ${draft.savedAtLabel} แล้วครับ`)
+    }
+    return true
+  }
+
+  function handleSaveMarketDraft() {
+    const now = new Date()
+    const timeLabel = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
+    const dateLabel = now.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })
+    const savedAtLabel = `${dateLabel} ${timeLabel} น.`
+    const payload = {
+      marketName,
+      marketQuantities,
+      marketRemainingQuantities,
+      marketCashAmount,
+      marketTransferAmount,
+      marketDiffAmountInput,
+      marketDamageAmountInput,
+      marketNote,
+      savedAtLabel
+    }
+    try {
+      window.localStorage.setItem(MARKET_DRAFT_STORAGE_KEY, JSON.stringify(payload))
+      setMarketDraftSavedAt(savedAtLabel)
+      setMessage(`💾 บันทึกร่างล่าสุดเมื่อ ${savedAtLabel} เรียบร้อยแล้วครับ (เปิดหน้านี้ใหม่ข้อมูลจะกลับมา)`)
+    } catch (err) {
+      openAlertModal('บันทึกร่างไม่สำเร็จ', 'ไม่สามารถบันทึกร่างในเครื่องได้: ' + err.message)
+    }
+  }
+
+  function clearMarketDraft() {
+    try {
+      window.localStorage.removeItem(MARKET_DRAFT_STORAGE_KEY)
+    } catch (err) {
+      console.warn('clearMarketDraft:', err)
+    }
+    setMarketDraftSavedAt('')
   }
 
   function selectTab(tabKey) {
@@ -92,6 +184,9 @@ export default function App() {
     setMessage('')
     setEditingOrder(null)
     setPrintingOrder(null)
+    if (tabKey === 'market_sales') {
+      restoreMarketDraftIfExists(true)
+    }
   }
 
   function handleSwitchSheet(sheetName) {
@@ -201,28 +296,12 @@ export default function App() {
   // ==========================================
   const [materials, setMaterials] = useState([])
   const [bomHeaders, setBomHeaders] = useState([])
-  const [selectedBomProductSku, setSelectedBomProductSku] = useState('')
-  const [bomRecipeName, setBomRecipeName] = useState('สูตรมาตรฐาน')
   const [bomBatchYield, setBomBatchYield] = useState('1')
-  const [bomNotes, setBomNotes] = useState('')
   const [bomDraftItems, setBomDraftItems] = useState([])
-  const [savingBom, setSavingBom] = useState(false)
-
-  const [isEditingMaterial, setIsEditingMaterial] = useState(false)
-  const [savingMaterial, setSavingMaterial] = useState(false)
-  const [materialForm, setMaterialForm] = useState({
-    id: null,
-    name: '',
-    unit: '',
-    purchase_price: '',
-    purchase_qty: '1',
-    account_code: '5101',
-    notes: '',
-    is_active: true
-  })
 
   useEffect(() => {
     if (isCustomerOrderRoute) return
+    restoreMarketDraftIfExists(false)
     fetchAllData()
   }, [isCustomerOrderRoute])
 
@@ -490,6 +569,146 @@ export default function App() {
   const activeCustomers = customers.filter(c => c.is_active !== false)
   const selectedCustomerType = getCustomerTypeByName(customerName)
 
+  function handleMarketQuantityChange(sku, value) {
+    const cleanQty = Math.max(0, Number(value) || 0)
+    setMarketQuantities(prev => ({ ...prev, [sku]: value }))
+    setMarketRemainingQuantities(prev => {
+      const currentRem = Math.max(0, Number(prev[sku]) || 0)
+      if (currentRem > cleanQty) {
+        return { ...prev, [sku]: cleanQty > 0 ? String(cleanQty) : '' }
+      }
+      return prev
+    })
+  }
+
+  function handleStepMarketQuantity(sku, delta) {
+    setMarketQuantities(prev => {
+      const currentNum = Math.max(0, Number(prev[sku]) || 0)
+      const nextNum = Math.max(0, currentNum + delta)
+      setMarketRemainingQuantities(remPrev => {
+        const currentRem = Math.max(0, Number(remPrev[sku]) || 0)
+        if (currentRem > nextNum) {
+          return { ...remPrev, [sku]: nextNum > 0 ? String(nextNum) : '' }
+        }
+        return remPrev
+      })
+      return { ...prev, [sku]: nextNum > 0 ? String(nextNum) : '' }
+    })
+  }
+
+  function handleMarketRemainingChange(sku, value) {
+    const sentQty = Math.max(0, Number(marketQuantities[sku]) || 0)
+    if (value === '') {
+      setMarketRemainingQuantities(prev => ({ ...prev, [sku]: '' }))
+      return
+    }
+    const rawRem = Math.max(0, Number(value) || 0)
+    const clampedRem = Math.min(rawRem, sentQty)
+    setMarketRemainingQuantities(prev => ({
+      ...prev,
+      [sku]: clampedRem > 0 ? String(clampedRem) : ''
+    }))
+  }
+
+  const marketRows = useMemo(() => {
+    return activeProducts.map(p => {
+      const unitPrice = Number(p.selling_price) || 0
+      const sentQty = Math.max(0, Number(marketQuantities[p.sku]) || 0)
+      const rawRem = Math.max(0, Number(marketRemainingQuantities[p.sku]) || 0)
+      const remQty = Math.min(rawRem, sentQty)
+      const soldQty = Math.max(0, sentQty - remQty)
+      const expectedSubtotal = soldQty * unitPrice
+      return {
+        product_id: p.id,
+        sku: p.sku,
+        name: p.name,
+        unit: cleanUnitLabel(p.unit),
+        unit_price: unitPrice,
+        sentQty,
+        remQty,
+        qty: soldQty,
+        expectedSubtotal
+      }
+    })
+  }, [activeProducts, marketQuantities, marketRemainingQuantities])
+
+  const marketSentTotalQty = useMemo(
+    () => marketRows.reduce((sum, r) => sum + r.sentQty, 0),
+    [marketRows]
+  )
+
+  const marketRemainingTotalQty = useMemo(
+    () => marketRows.reduce((sum, r) => sum + r.remQty, 0),
+    [marketRows]
+  )
+
+  const marketSoldTotalQty = useMemo(
+    () => marketRows.reduce((sum, r) => sum + r.qty, 0),
+    [marketRows]
+  )
+
+  const marketExpectedTotal = useMemo(
+    () => marketRows.reduce((sum, r) => sum + r.expectedSubtotal, 0),
+    [marketRows]
+  )
+
+  const marketCashNum = Math.max(0, Number(marketCashAmount) || 0)
+  const marketTransferNum = Math.max(0, Number(marketTransferAmount) || 0)
+  const marketReceivedTotal = marketCashNum + marketTransferNum
+  const marketDiffAmount = marketReceivedTotal - marketExpectedTotal
+  const marketDiffCap = Math.abs(marketDiffAmount)
+
+  const marketDiffNum = Math.max(0, Number(marketDiffAmountInput) || 0)
+  const marketDamageNum = Math.max(0, Number(marketDamageAmountInput) || 0)
+
+  function handleChangeMarketDiffInput(value) {
+    if (value === '') {
+      setMarketDiffAmountInput('')
+      setMarketDiffWarning('')
+      return
+    }
+    const nextMarket = Math.max(0, Number(value) || 0)
+    const currentDamage = Math.max(0, Number(marketDamageAmountInput) || 0)
+    if (nextMarket + currentDamage > marketDiffCap) {
+      const clampedMarket = Math.max(0, marketDiffCap - currentDamage)
+      setMarketDiffAmountInput(String(clampedMarket))
+      setMarketDiffWarning(`รวมผลต่างการตลาด + เสียหาย ต้องไม่เกิน ${marketDiffCap.toLocaleString()} บาท (ปรับเป็น ${clampedMarket.toLocaleString()})`)
+    } else {
+      setMarketDiffAmountInput(String(nextMarket))
+      setMarketDiffWarning('')
+    }
+  }
+
+  function handleChangeMarketDamageInput(value) {
+    if (value === '') {
+      setMarketDamageAmountInput('')
+      setMarketDiffWarning('')
+      return
+    }
+    const nextDamage = Math.max(0, Number(value) || 0)
+    const currentMarket = Math.max(0, Number(marketDiffAmountInput) || 0)
+    if (currentMarket + nextDamage > marketDiffCap) {
+      const clampedDamage = Math.max(0, marketDiffCap - currentMarket)
+      setMarketDamageAmountInput(String(clampedDamage))
+      setMarketDiffWarning(`รวมผลต่างการตลาด + เสียหาย ต้องไม่เกิน ${marketDiffCap.toLocaleString()} บาท (ปรับเป็น ${clampedDamage.toLocaleString()})`)
+    } else {
+      setMarketDamageAmountInput(String(nextDamage))
+      setMarketDiffWarning('')
+    }
+  }
+
+  useEffect(() => {
+    const currentMarket = Math.max(0, Number(marketDiffAmountInput) || 0)
+    const currentDamage = Math.max(0, Number(marketDamageAmountInput) || 0)
+    if (currentMarket + currentDamage > marketDiffCap) {
+      const clampedMarket = Math.min(currentMarket, marketDiffCap)
+      const clampedDamage = Math.max(0, marketDiffCap - clampedMarket)
+      setMarketDiffAmountInput(String(clampedMarket))
+      setMarketDamageAmountInput(String(clampedDamage))
+      setMarketDiffWarning(`ปรับผลต่างย่อยให้รวมกันไม่เกิน ${marketDiffCap.toLocaleString()} บาท ตามยอดผลต่างข้อ 5`)
+    }
+  }, [marketDiffCap])
+
   function handleQuantityChange(sku, value) {
     setQuantities(prev => ({ ...prev, [sku]: value }))
   }
@@ -593,7 +812,7 @@ export default function App() {
       if (itemError) throw itemError
       let summaryText = `🌱 ฟาร์มเป็นธรรม - ยืนยันคำสั่งซื้อ\n------------------------------------\n🧾 เลขที่บิล: #${newOrderId}\n👤 ลูกค้า: ${cName}\n💳 การรับเงิน: ${chosenPayment}\n📅 วันที่: ${new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}\n------------------------------------\n📦 รายการสินค้า:\n`
       items.forEach((item, idx) => {
-        summaryText += `${idx + 1}. ${item.product.name} x ${item.qty} ${item.product.unit} (@${item.unitPrice.toLocaleString()}) = ${(item.unitPrice * item.qty).toLocaleString()} บาท\n`
+        summaryText += `${idx + 1}. ${item.product.name} x ${item.qty} ${cleanUnitLabel(item.product.unit)} (@${item.unitPrice.toLocaleString()}) = ${(item.unitPrice * item.qty).toLocaleString()} บาท\n`
       })
       summaryText += `------------------------------------\n💵 ยอดรวมสินค้า: ${subtotalAmount.toLocaleString()} บาท\n`
       if (disc > 0) summaryText += `🏷️ ส่วนลดท้ายบิล: -${disc.toLocaleString()} บาท${discNote ? ` (${discNote})` : ''}\n`
@@ -617,7 +836,8 @@ export default function App() {
     const receivedTotal = cashAmt + transferAmt
     const expectedTotal = Math.max(0, Number(payload.expected_amount) || receivedTotal)
     const diffAmt = Number(payload.diff_amount) || 0
-    const diffLabel = payload.diff_type === 'damage' ? 'ผลต่างจากการเสียหาย' : 'ผลต่างจากการตลาด'
+    const marketDiffPart = Math.max(0, Number(payload.market_diff_amount) || 0)
+    const damageDiffPart = Math.max(0, Number(payload.damage_diff_amount) || 0)
 
     const paymentLabel =
       cashAmt > 0 && transferAmt > 0
@@ -630,7 +850,9 @@ export default function App() {
       `[ตลาด] ${marketLabel}`,
       `ยอดควรได้ ${expectedTotal.toLocaleString()} บาท`,
       `เงินสด ${cashAmt.toLocaleString()} / โอน ${transferAmt.toLocaleString()}`,
-      `${diffLabel}: ${diffAmt.toLocaleString()} บาท`,
+      `ผลต่างรวม: ${diffAmt.toLocaleString()} บาท`,
+      `ผลต่างจากการตลาด: ${marketDiffPart.toLocaleString()} บาท`,
+      `ผลต่างจากการเสียหาย: ${damageDiffPart.toLocaleString()} บาท`,
       payload.note ? String(payload.note).trim() : ''
     ]
       .filter(Boolean)
@@ -699,6 +921,66 @@ export default function App() {
 
     setMessage(`✅ บันทึกยอดขายตลาด "${customerLabel}" เป็นบิล #${newOrderId} เรียบร้อยแล้ว`)
     await fetchOrders()
+  }
+
+  function validateMarketSalesBeforeConfirm() {
+    const hasInvalidQty = marketRows.some(r => r.remQty > r.sentQty)
+    if (hasInvalidQty) {
+      openAlertModal('ข้อมูลไม่ถูกต้อง', 'จำนวนที่เหลืออยู่ต้องไม่มากกว่าจำนวนที่นำไปขายครับ')
+      return false
+    }
+    if (marketDiffNum + marketDamageNum > marketDiffCap) {
+      openAlertModal('ยอดผลต่างเกินกำหนด', `ผลต่างจากการตลาด + ผลต่างจากการเสียหาย ต้องไม่เกิน ${marketDiffCap.toLocaleString()} บาทครับ`)
+      return false
+    }
+    const soldItems = marketRows.filter(r => r.qty > 0)
+    if (soldItems.length === 0 && marketReceivedTotal <= 0) {
+      openAlertModal('ข้อมูลยังไม่ครบ', 'กรุณาระบุจำนวนไปขาย/เหลือ หรือยอดเงินสด/เงินโอนก่อนบันทึกไปยังรายการขายครับ')
+      return false
+    }
+    return true
+  }
+
+  function handleRequestSaveMarketSales(e) {
+    if (e && e.preventDefault) e.preventDefault()
+    if (!validateMarketSalesBeforeConfirm()) return
+    setConfirmMarketModal(true)
+  }
+
+  async function handleConfirmSaveMarketSales() {
+    setConfirmMarketModal(false)
+    if (!validateMarketSalesBeforeConfirm()) return
+    const soldItems = marketRows.filter(r => r.qty > 0)
+    try {
+      setSubmittingMarketSales(true)
+      setMessage('')
+      await handleSaveMarketOrder({
+        customer_name: marketName.trim() || 'ตลาด',
+        mode: marketMode,
+        items: soldItems,
+        expected_amount: marketExpectedTotal,
+        cash_amount: marketCashNum,
+        transfer_amount: marketTransferNum,
+        diff_amount: marketDiffAmount,
+        market_diff_amount: marketDiffNum,
+        damage_diff_amount: marketDamageNum,
+        note: marketNote.trim()
+      })
+      clearMarketDraft()
+      setMarketQuantities({})
+      setMarketRemainingQuantities({})
+      setMarketCashAmount('')
+      setMarketTransferAmount('')
+      setMarketDiffAmountInput('0')
+      setMarketDamageAmountInput('0')
+      setMarketDiffWarning('')
+      setMarketNote('')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } catch (error) {
+      setMessage('❌ บันทึกยอดขายตลาดไม่สำเร็จ: ' + error.message)
+    } finally {
+      setSubmittingMarketSales(false)
+    }
   }
 
   function handleCancelOrder() {
@@ -1329,7 +1611,7 @@ export default function App() {
               <tr key={idx}>
                 <td style={{ textAlign: 'center' }}>{idx + 1}</td>
                 <td style={{ fontWeight: 'bold' }}>{item.name}</td>
-                <td style={{ textAlign: 'center', fontWeight: 'bold' }}>{item.qty} {item.unit}</td>
+                <td style={{ textAlign: 'center', fontWeight: 'bold' }}>{item.qty} {cleanUnitLabel(item.unit)}</td>
               </tr>
             )) : <tr><td colSpan="3" style={{ textAlign: 'center' }}>ยังไม่ได้เลือกรายการสินค้าที่จะส่งในรอบนี้</td></tr>}
           </tbody>
@@ -1350,6 +1632,28 @@ export default function App() {
             <h3 style={{ margin: '0 0 10px 0', color: '#b45309', fontSize: '18px' }}>⚠️ {popupModal.title}</h3>
             <p style={{ margin: '0 0 18px 0', fontSize: '15px', color: '#1e293b', lineHeight: 1.5 }}>{popupModal.message}</p>
             <button type="button" onClick={() => setPopupModal(null)} style={{ background: '#1565c0', color: '#ffffff', border: 'none', padding: '10px 26px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' }}>ตกลง</button>
+          </div>
+        </div>
+      )}
+
+      {confirmMarketModal && (
+        <div className="no-print" style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '16px' }}>
+          <div style={{ background: '#ffffff', borderRadius: '10px', maxWidth: '440px', width: '100%', padding: '22px', boxShadow: '0 12px 30px rgba(0,0,0,0.25)', border: '2px solid #0f766e' }}>
+            <h3 style={{ margin: '0 0 10px 0', color: '#0f766e', fontSize: '18px' }}>ยืนยันบันทึกยอดขายตลาด</h3>
+            <p style={{ margin: '0 0 14px 0', fontSize: '14px', color: '#334155', lineHeight: 1.6 }}>
+              <b>ตลาด:</b> {marketName.trim() || 'ตลาด'}<br />
+              <b>ขายได้รวม:</b> {marketSoldTotalQty.toLocaleString()} ชิ้น<br />
+              <b>ยอดควรได้:</b> {marketExpectedTotal.toLocaleString()} บาท<br />
+              <b>ยอดเงินรวม (สด+โอน):</b> {marketReceivedTotal.toLocaleString()} บาท<br />
+              <b>ผลต่าง:</b> {marketDiffAmount > 0 ? `+${marketDiffAmount.toLocaleString()}` : marketDiffAmount.toLocaleString()} บาท
+            </p>
+            <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '16px' }}>
+              เมื่อยืนยันแล้ว ระบบจะสร้างบิลในรายการขาย และลบร่าง (Draft) ที่เก็บไว้ครับ
+            </div>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button type="button" onClick={() => setConfirmMarketModal(false)} style={{ background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', padding: '9px 16px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>ยกเลิก</button>
+              <button type="button" onClick={handleConfirmSaveMarketSales} style={{ background: '#0f766e', color: '#ffffff', border: 'none', padding: '9px 18px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>ยืนยันบันทึก</button>
+            </div>
           </div>
         </div>
       )}
@@ -1438,6 +1742,7 @@ export default function App() {
               <button type="button" onClick={() => { selectTab('prepare'); setPrepareResult(null); fetchOrders(); fetchMovements() }} style={navBtnStyle('prepare', '#00796b')}>2. เตรียมสินค้า ({pendingFulfillmentOrders.length})</button>
               <button type="button" onClick={() => { selectTab('manage_orders'); fetchOrders(); fetchReconcileRecords() }} style={navBtnStyle('manage_orders', '#e65100')}>3. จัดการคำสั่งซื้อ ({pendingFulfillmentOrders.length})</button>
               <button type="button" onClick={() => { selectTab('pack'); fetchOrders() }} style={navBtnStyle('pack', '#5d4037')}>4. บรรจุสินค้า ({packableOrders.length})</button>
+              <button type="button" onClick={() => { selectTab('market_sales'); fetchProducts(); fetchOrders() }} style={navBtnStyle('market_sales', '#0f766e')}>5. บันทึกยอดขาย</button>
             </>
           ) : (
             <>
@@ -1503,25 +1808,7 @@ export default function App() {
               )}
               <div style={{ background: '#e3f2fd', padding: '16px', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                 <h3 style={{ margin: 0, color: '#0d47a1' }}>ยอดรวมสินค้า: {subtotalOrderAmount.toLocaleString()} บาท</h3>
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={() => setShowMarketModal(true)}
-                    style={{
-                      background: '#ffffff',
-                      color: '#1b5e20',
-                      border: '2px solid #1b5e20',
-                      padding: '12px 20px',
-                      borderRadius: '6px',
-                      cursor: 'pointer',
-                      fontSize: '16px',
-                      fontWeight: 'bold'
-                    }}
-                  >
-                    บันทึกยอดขาย
-                  </button>
-                  <button type="submit" style={{ background: '#1565c0', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}>Submit</button>
-                </div>
+                <button type="submit" style={{ background: '#1565c0', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}>Submit</button>
               </div>
             </form>
           )}
@@ -1542,6 +1829,262 @@ export default function App() {
             </div>
           )}
         </div>
+      )}
+
+      {activeTab === 'market_sales' && (
+        <form onSubmit={handleRequestSaveMarketSales}>
+          <div style={{ background: '#e3f2fd', padding: '16px', borderRadius: '8px', border: '1px solid #90caf9', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+            <div>
+              <h3 style={{ margin: 0, color: '#0d47a1' }}>ยอดรวมสินค้า (ควรได้): {marketExpectedTotal.toLocaleString()} บาท</h3>
+              <div style={{ fontSize: '13px', color: '#334155', marginTop: '4px' }}>
+                โหมดแยกต่างหากสำหรับไปขายตลาด (ไม่ปะปนกับคำสั่งซื้อทั่วไป) | นำไป {marketSentTotalQty} · เหลือ {marketRemainingTotalQty} · ขายได้ {marketSoldTotalQty}
+              </div>
+              {marketDraftSavedAt && (
+                <div style={{ fontSize: '12px', color: '#0f766e', fontWeight: 'bold', marginTop: '4px' }}>
+                  📝 บันทึกร่างล่าสุดเมื่อ {marketDraftSavedAt}
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={handleSaveMarketDraft}
+                disabled={submittingMarketSales}
+                style={{
+                  background: '#ffffff',
+                  color: '#0f766e',
+                  border: '2px solid #0f766e',
+                  padding: '9px 18px',
+                  borderRadius: '6px',
+                  cursor: submittingMarketSales ? 'not-allowed' : 'pointer',
+                  fontSize: '15px',
+                  fontWeight: 'bold'
+                }}
+              >
+                Save Draft
+              </button>
+              <button
+                type="submit"
+                disabled={submittingMarketSales}
+                style={{
+                  background: '#0f766e',
+                  color: '#ffffff',
+                  border: 'none',
+                  padding: '10px 20px',
+                  borderRadius: '6px',
+                  cursor: submittingMarketSales ? 'not-allowed' : 'pointer',
+                  fontSize: '15px',
+                  fontWeight: 'bold'
+                }}
+              >
+                {submittingMarketSales ? 'กำลังบันทึก...' : 'บันทึกไปยัง รายการขาย'}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ background: '#f8fafc', padding: '14px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', marginBottom: '18px', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <label htmlFor="market-name-input" style={{ fontWeight: 'bold', color: '#0f766e', fontSize: '15px' }}>ตลาด:</label>
+            <input
+              id="market-name-input"
+              type="text"
+              value={marketName}
+              onChange={(e) => setMarketName(e.target.value)}
+              placeholder="ชื่อตลาด"
+              style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid #94a3b8', minWidth: '220px', fontSize: '15px', ...readableInputStyle }}
+            />
+          </div>
+
+          <h2>📦 รายการสินค้าพร้อมขาย ({marketRows.length} รายการ)</h2>
+          {loading ? <p>กำลังโหลดข้อมูล...</p> : (
+            <div style={{ overflowX: 'auto' }}>
+              <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20px', background: '#fff' }}>
+                <thead>
+                  <tr style={{ background: '#e8f5e9' }}>
+                    <th>ชื่อสินค้า</th>
+                    <th>หน่วย</th>
+                    <th style={{ textAlign: 'right' }}>ราคา (บาท)</th>
+                    <th style={{ width: '154px' }}>1. จำนวนไปขาย</th>
+                    <th style={{ width: '110px' }}>2. เหลืออยู่</th>
+                    <th style={{ width: '90px', textAlign: 'center' }}>ขายได้</th>
+                    <th style={{ width: '120px', textAlign: 'right' }}>ยอดควรได้</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {marketRows.map(row => (
+                    <tr key={row.sku}>
+                      <td>{row.name}</td>
+                      <td>{row.unit}</td>
+                      <td style={{ textAlign: 'right' }}>{row.unit_price.toLocaleString()}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                          <button type="button" onClick={() => handleStepMarketQuantity(row.sku, -1)} style={{ width: '30px', height: '34px' }}>-</button>
+                          <input
+                            type="number"
+                            min="0"
+                            value={marketQuantities[row.sku] || ''}
+                            onChange={(e) => handleMarketQuantityChange(row.sku, e.target.value)}
+                            placeholder="0"
+                            style={{ width: '54px', padding: '6px 4px', textAlign: 'center', ...readableInputStyle }}
+                          />
+                          <button type="button" onClick={() => handleStepMarketQuantity(row.sku, 1)} style={{ width: '30px', height: '34px' }}>+</button>
+                        </div>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <input
+                          type="number"
+                          min="0"
+                          max={row.sentQty}
+                          value={marketRemainingQuantities[row.sku] || ''}
+                          onChange={(e) => handleMarketRemainingChange(row.sku, e.target.value)}
+                          placeholder="0"
+                          style={{ width: '74px', padding: '6px 4px', textAlign: 'center', ...readableInputStyle }}
+                        />
+                      </td>
+                      <td style={{ textAlign: 'center', fontWeight: 'bold', color: row.qty > 0 ? '#0f766e' : '#64748b' }}>
+                        {row.qty.toLocaleString()}
+                      </td>
+                      <td style={{ textAlign: 'right', fontWeight: 'bold' }}>
+                        {row.expectedSubtotal.toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* 4 & 5: ยอดรับเงินสด/โอน + ผลต่างรวม + ผลต่างการตลาด/เสียหาย */}
+          <div style={{ background: '#fffbeb', border: '1px solid #f59e0b', borderRadius: '8px', padding: '16px', marginBottom: '20px' }}>
+            <h3 style={{ margin: '0 0 12px 0', color: '#92400e' }}>4–5. สรุปยอดรับเงิน และคำนวณผลต่างเทียบยอดควรได้</h3>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px', marginBottom: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>ยอดเงินสด (บาท)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={marketCashAmount}
+                  onChange={(e) => setMarketCashAmount(e.target.value)}
+                  placeholder="0"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>ยอดเงินโอน (บาท)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={marketTransferAmount}
+                  onChange={(e) => setMarketTransferAmount(e.target.value)}
+                  placeholder="0"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
+                />
+              </div>
+              <div style={{ background: '#ffffff', border: '1px solid #fde68a', borderRadius: '6px', padding: '8px 12px' }}>
+                <div style={{ fontSize: '12px', color: '#475569' }}>ยอดเงินรวม (เงินสด + เงินโอน)</div>
+                <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#0f766e' }}>{marketReceivedTotal.toLocaleString()} บาท</div>
+              </div>
+              <div style={{ background: '#ffffff', border: '1px solid #fde68a', borderRadius: '6px', padding: '8px 12px' }}>
+                <div style={{ fontSize: '12px', color: '#475569' }}>ผลต่าง (เงินรวม - ยอดควรได้)</div>
+                <div style={{ fontSize: '18px', fontWeight: 'bold', color: marketDiffAmount === 0 ? '#15803d' : '#b45309' }}>
+                  {marketDiffAmount > 0 ? `+${marketDiffAmount.toLocaleString()}` : marketDiffAmount.toLocaleString()} บาท
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px', marginBottom: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>
+                  ผลต่างจากการตลาด (บาท) — สูงสุดรวมไม่เกิน {marketDiffCap.toLocaleString()}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max={marketDiffCap}
+                  step="any"
+                  value={marketDiffAmountInput}
+                  onChange={(e) => handleChangeMarketDiffInput(e.target.value)}
+                  placeholder="0"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>
+                  ผลต่างจากการเสียหาย (บาท) — สูงสุดรวมไม่เกิน {marketDiffCap.toLocaleString()}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max={marketDiffCap}
+                  step="any"
+                  value={marketDamageAmountInput}
+                  onChange={(e) => handleChangeMarketDamageInput(e.target.value)}
+                  placeholder="0"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>หมายเหตุเพิ่มเติม</label>
+                <input
+                  type="text"
+                  value={marketNote}
+                  onChange={(e) => setMarketNote(e.target.value)}
+                  placeholder="เช่น แถมลูกค้า / ของเสียระหว่างทาง"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box', ...readableInputStyle }}
+                />
+              </div>
+            </div>
+
+            {marketDiffWarning && (
+              <div style={{ fontSize: '13px', color: '#b45309', fontWeight: 'bold', marginBottom: '10px' }}>
+                ⚠️ {marketDiffWarning}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+              <div style={{ fontSize: '13px', color: '#334155', fontWeight: 'bold' }}>
+                รวมผลต่างย่อย: {(marketDiffNum + marketDamageNum).toLocaleString()} / {marketDiffCap.toLocaleString()} บาท
+              </div>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={handleSaveMarketDraft}
+                  disabled={submittingMarketSales}
+                  style={{
+                    background: '#ffffff',
+                    color: '#0f766e',
+                    border: '2px solid #0f766e',
+                    padding: '10px 18px',
+                    borderRadius: '6px',
+                    cursor: submittingMarketSales ? 'not-allowed' : 'pointer',
+                    fontSize: '15px',
+                    fontWeight: 'bold'
+                  }}
+                >
+                  Save Draft
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingMarketSales}
+                  style={{
+                    background: '#0f766e',
+                    color: '#ffffff',
+                    border: 'none',
+                    padding: '11px 22px',
+                    borderRadius: '6px',
+                    cursor: submittingMarketSales ? 'not-allowed' : 'pointer',
+                    fontSize: '15px',
+                    fontWeight: 'bold'
+                  }}
+                >
+                  {submittingMarketSales ? 'กำลังบันทึก...' : 'บันทึกไปยัง รายการขาย'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </form>
       )}
 
       {activeTab === 'catalog' && <CatalogAdminManager onOrderConverted={fetchOrders} />}
@@ -2012,17 +2555,19 @@ export default function App() {
         </div>
       )}
 
-      <MarketSalesModal
-        isOpen={showMarketModal}
-        onClose={() => setShowMarketModal(false)}
-        catalogItems={activeProducts.map((p) => ({
-          id: p.sku,
-          sku: p.sku,
-          name: p.name,
-          price: Number(p.selling_price) || 0
-        }))}
-        onSubmitMarketOrder={handleSaveMarketOrder}
-      />
+      {showLegacyMarketModal && (
+        <MarketSalesModal
+          isOpen={showLegacyMarketModal}
+          onClose={() => setShowLegacyMarketModal(false)}
+          catalogItems={activeProducts.map((p) => ({
+            id: p.sku,
+            sku: p.sku,
+            name: p.name,
+            price: Number(p.selling_price) || 0
+          }))}
+          onSubmitMarketOrder={handleSaveMarketOrder}
+        />
+      )}
     </div>
   )
 }
