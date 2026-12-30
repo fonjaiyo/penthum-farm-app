@@ -1,0 +1,234 @@
+warning: in the working copy of 'src/App.jsx', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/src/App.jsx b/src/App.jsx[m
+[1mindex b427500..7d36b9a 100644[m
+[1m--- a/src/App.jsx[m
+[1m+++ b/src/App.jsx[m
+[36m@@ -212,8 +212,7 @@[m [mexport default function App() {[m
+   const [markMarketDoneImmediately, setMarkMarketDoneImmediately] = useState(true)[m
+   const [submittingOrder, setSubmittingOrder] = useState(false)[m
+ [m
+[31m-  const [orderStep, setOrderStep] = useState('form')[m
+[31m-  const [pendingOrderData, setPendingOrderData] = useState(null)[m
+[32m+[m[32m  const [orderStep, setOrderStep] = useState('form') // 'form' | 'success'[m
+   const [completedOrderText, setCompletedOrderText] = useState('')[m
+ [m
+   // ==========================================[m
+[36m@@ -726,7 +725,10 @@[m [mexport default function App() {[m
+     return sum + getEffectiveUnitPrice(p, customerName) * qty[m
+   }, 0)[m
+ [m
+[31m-  function handleReviewOrder(e) {[m
+[32m+[m[32m  const orderDiscountNum = Math.max(0, Number(discountAmount) || 0)[m
+[32m+[m[32m  const netOrderAmount = Math.max(0, subtotalOrderAmount - orderDiscountNum)[m
+[32m+[m
+[32m+[m[32m  async function handleSubmitOrderDirect(e) {[m
+     e.preventDefault()[m
+     const trimmedCustomerName = customerName.trim()[m
+     if (!trimmedCustomerName) {[m
+[36m@@ -734,46 +736,36 @@[m [mexport default function App() {[m
+       return[m
+     }[m
+     const orderedItems = activeProducts[m
+[31m-      .map(p => ({ product: p, qty: Number(quantities[p.sku]) || 0, unitPrice: getEffectiveUnitPrice(p, trimmedCustomerName) }))[m
+[32m+[m[32m      .map(p => ({[m
+[32m+[m[32m        product: p,[m
+[32m+[m[32m        qty: Number(quantities[p.sku]) || 0,[m
+[32m+[m[32m        unitPrice: getEffectiveUnitPrice(p, trimmedCustomerName)[m
+[32m+[m[32m      }))[m
+       .filter(item => item.qty > 0)[m
+     if (orderedItems.length === 0) {[m
+       openAlertModal('ข้อมูลยังไม่ครบ', 'กรุณาใส่จำนวนสินค้าอย่างน้อย 1 รายการครับ')[m
+       return[m
+     }[m
+[32m+[m
+     const customerInfo = findActiveCustomerByName(trimmedCustomerName)[m
+     const custType = customerInfo?.customer_type || 'retail'[m
+[31m-    const subTotal = orderedItems.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)[m
+[31m-    setPendingOrderData({[m
+[31m-      customerName: trimmedCustomerName,[m
+[31m-      customerType: custType,[m
+[31m-      customerPhone: customerInfo ? customerInfo.phone : '-',[m
+[31m-      customerAddress: customerInfo ? customerInfo.address : '-',[m
+[31m-      items: orderedItems,[m
+[31m-      subtotalAmount: subTotal,[m
+[31m-      isMarketInstantDone: custType === 'market' && markMarketDoneImmediately[m
+[31m-    })[m
+[31m-    setMessage('')[m
+[31m-    setOrderStep('confirm')[m
+[31m-    window.scrollTo({ top: 0, behavior: 'smooth' })[m
+[31m-  }[m
+[31m-[m
+[31m-  async function handleConfirmSaveOrder() {[m
+[31m-    if (!pendingOrderData) return[m
+[32m+[m[32m    const isMarketInstantDone = custType === 'market' && markMarketDoneImmediately[m
+     const chosenPayment = paymentMethod === 'เงินสด' ? 'เงินสด' : 'เงินโอน'[m
+[32m+[m[32m    const disc = Math.max(0, Number(discountAmount) || 0)[m
+[32m+[m[32m    const discNote = discountNote.trim()[m
+[32m+[m[32m    const totalAmount = Math.max(0, subtotalOrderAmount - disc)[m
+[32m+[m
+     try {[m
+       setSubmittingOrder(true)[m
+       setMessage('')[m
+[31m-      const { customerName: cName, items, subtotalAmount, isMarketInstantDone } = pendingOrderData[m
+[31m-      const disc = Math.max(0, Number(discountAmount) || 0)[m
+[31m-      const discNote = discountNote.trim()[m
+[31m-      const totalAmount = Math.max(0, subtotalAmount - disc)[m
+[31m-      if (!findActiveCustomerByName(cName)) {[m
+[31m-        await supabase.from('customers').insert([{ name: cName, customer_type: 'retail', is_active: true }])[m
+[32m+[m[32m      if (!customerInfo) {[m
+[32m+[m[32m        await supabase.from('customers').insert([{ name: trimmedCustomerName, customer_type: 'retail', is_active: true }])[m
+         await fetchCustomers()[m
+       }[m
+[32m+[m
+       const orderPayload = {[m
+[31m-        customer_name: cName,[m
+[31m-        subtotal_amount: subtotalAmount,[m
+[32m+[m[32m        customer_name: trimmedCustomerName,[m
+[32m+[m[32m        subtotal_amount: subtotalOrderAmount,[m
+         discount_amount: disc,[m
+         discount_note: discNote || null,[m
+         total_amount: totalAmount,[m
+[36m@@ -785,6 +777,7 @@[m [mexport default function App() {[m
+         pa_done: isMarketInstantDone,[m
+         is_cancelled: false[m
+       }[m
+[32m+[m
+       let { data: orderData, error: orderError } = await supabase.from('orders').insert([orderPayload]).select()[m
+       if (orderError && String(orderError.message || '').includes('payment_method')) {[m
+         const { payment_method, ...fallbackPayload } = orderPayload[m
+[36m@@ -793,8 +786,9 @@[m [mexport default function App() {[m
+         orderError = retryRes.error[m
+       }[m
+       if (orderError) throw orderError[m
+[32m+[m
+       const newOrderId = orderData[0].id[m
+[31m-      const itemsToInsert = items.map(item => ({[m
+[32m+[m[32m      const itemsToInsert = orderedItems.map(item => ({[m
+         order_id: newOrderId,[m
+         product_sku: item.product.sku,[m
+         product_name: item.product.name,[m
+[36m@@ -803,6 +797,7 @@[m [mexport default function App() {[m
+         price_unit: item.unitPrice,[m
+         subtotal: item.unitPrice * item.qty[m
+       }))[m
+[32m+[m
+       let { error: itemError } = await supabase.from('order_items').insert(itemsToInsert)[m
+       if (itemError && String(itemError.message || '').includes('packed_qty')) {[m
+         const fallbackItems = itemsToInsert.map(({ packed_qty, ...rest }) => rest)[m
+[36m@@ -810,19 +805,20 @@[m [mexport default function App() {[m
+         itemError = retryItems.error[m
+       }[m
+       if (itemError) throw itemError[m
+[31m-      let summaryText = `🌱 ฟาร์มเป็นธรรม - ยืนยันคำสั่งซื้อ\n------------------------------------\n🧾 เลขที่บิล: #${newOrderId}\n👤 ลูกค้า: ${cName}\n💳 การรับเงิน: ${chosenPayment}\n📅 วันที่: ${new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}\n------------------------------------\n📦 รายการสินค้า:\n`[m
+[31m-      items.forEach((item, idx) => {[m
+[32m+[m
+[32m+[m[32m      let summaryText = `🌱 ฟาร์มเป็นธรรม - ยืนยันคำสั่งซื้อ\n------------------------------------\n🧾 เลขที่บิล: #${newOrderId}\n👤 ลูกค้า: ${trimmedCustomerName}\n💳 การรับเงิน: ${chosenPayment}\n📅 วันที่: ${new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}\n------------------------------------\n📦 รายการสินค้า:\n`[m
+[32m+[m[32m      orderedItems.forEach((item, idx) => {[m
+         summaryText += `${idx + 1}. ${item.product.name} x ${item.qty} ${cleanUnitLabel(item.product.unit)} (@${item.unitPrice.toLocaleString()}) = ${(item.unitPrice * item.qty).toLocaleString()} บาท\n`[m
+       })[m
+[31m-      summaryText += `------------------------------------\n💵 ยอดรวมสินค้า: ${subtotalAmount.toLocaleString()} บาท\n`[m
+[32m+[m[32m      summaryText += `------------------------------------\n💵 ยอดรวมสินค้า: ${subtotalOrderAmount.toLocaleString()} บาท\n`[m
+       if (disc > 0) summaryText += `🏷️ ส่วนลดท้ายบิล: -${disc.toLocaleString()} บาท${discNote ? ` (${discNote})` : ''}\n`[m
+       summaryText += `💰 ยอดสุทธิทั้งสิ้น: ${totalAmount.toLocaleString()} บาท\n🙏 ขอบพระคุณที่อุดหนุนฟาร์มเป็นธรรมครับ ❤️`[m
+       setCompletedOrderText(summaryText)[m
+       setOrderStep('success')[m
+       await fetchOrders()[m
+[32m+[m[32m      window.scrollTo({ top: 0, behavior: 'smooth' })[m
+     } catch (error) {[m
+       setMessage('❌ เกิดข้อผิดพลาดในการบันทึก: ' + error.message)[m
+[31m-      setOrderStep('confirm')[m
+     } finally {[m
+       setSubmittingOrder(false)[m
+     }[m
+[36m@@ -983,10 +979,6 @@[m [mexport default function App() {[m
+     }[m
+   }[m
+ [m
+[31m-  function handleCancelOrder() {[m
+[31m-    setOrderStep('form')[m
+[31m-  }[m
+[31m-[m
+   function handleBackToMainMenu() {[m
+     setCustomerName('')[m
+     setQuantities({})[m
+[36m@@ -994,7 +986,6 @@[m [mexport default function App() {[m
+     setDiscountNote('')[m
+     setPaymentMethod('เงินโอน')[m
+     setMarkMarketDoneImmediately(true)[m
+[31m-    setPendingOrderData(null)[m
+     setCompletedOrderText('')[m
+     setOrderStep('form')[m
+     setActiveSheet('frontend')[m
+[36m@@ -1766,7 +1757,7 @@[m [mexport default function App() {[m
+       {activeTab === 'order' && ([m
+         <div>[m
+           {orderStep === 'form' && ([m
+[31m-            <form onSubmit={handleReviewOrder}>[m
+[32m+[m[32m            <form onSubmit={handleSubmitOrderDirect}>[m
+               <div style={{ background: '#f5f5f5', padding: '15px', borderRadius: '8px', marginBottom: '20px', border: '1px solid #ddd' }}>[m
+                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>[m
+                   <label style={{ fontWeight: 'bold' }}>ชื่อลูกค้า:</label>[m
+[36m@@ -1776,9 +1767,17 @@[m [mexport default function App() {[m
+                     </span>[m
+                   )}[m
+                 </div>[m
+[31m-                <input type="text" list="customer-list" value={customerName} onChange={(e) => setCustomerName(e.target.value)} style={{ width: '100%', padding: '10px', boxSizing: 'border-box', fontSize: '16px', ...readableInputStyle }} />[m
+[32m+[m[32m                <input type="text" list="customer-list" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="พิมพ์หรือเลือกชื่อลูกค้า" style={{ width: '100%', padding: '10px', boxSizing: 'border-box', fontSize: '16px', ...readableInputStyle }} />[m
+                 <datalist id="customer-list">{activeCustomers.map(cust => <option key={cust.id} value={cust.name} />)}</datalist>[m
+[32m+[m
+[32m+[m[32m                {selectedCustomerType === 'market' && ([m
+[32m+[m[32m                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px', fontSize: '14px', cursor: 'pointer' }}>[m
+[32m+[m[32m                    <input type="checkbox" checked={markMarketDoneImmediately} onChange={(e) => setMarkMarketDoneImmediately(e.target.checked)} />[m
+[32m+[m[32m                    ทำเครื่องหมายว่าขายตลาดเสร็จทันที (Completed / แพ็กแล้ว)[m
+[32m+[m[32m                  </label>[m
+[32m+[m[32m                )}[m
+               </div>[m
+[32m+[m
+               <h2>📦 รายการสินค้าพร้อมขาย ({activeProducts.length} รายการ)</h2>[m
+               {loading ? <p>กำลังโหลดข้อมูล...</p> : ([m
+                 <div style={{ overflowX: 'auto' }}>[m
+[36m@@ -1806,293 +1805,75 @@[m [mexport default function App() {[m
+                   </table>[m
+                 </div>[m
+               )}[m
+[31m-              <div style={{ background: '#e3f2fd', padding: '16px', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>[m
+[31m-                <h3 style={{ margin: 0, color: '#0d47a1' }}>ยอดรวมสินค้า: {subtotalOrderAmount.toLocaleString()} บาท</h3>[m
+[31m-                <button type="submit" style={{ background: '#1565c0', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}>Submit</button>[m
+[32m+[m
+[32m+[m[32m              <div style={{ background: '#e3f2fd', padding: '16px', borderRadius: '8px', border: '1px solid #90caf9' }}>[m
+[32m+[m[32m                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px', marginBottom: '14px' }}>[m
+[32m+[m[32m                  <div>[m
+[32m+[m[32m                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>การรับเงิน</label>[m
+[32m+[m[32m                    <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} style={{ width: '100%', padding: '9px', boxSizing: 'border-box', borderRadius: '6px', border: '1px solid #94a3b8', ...readableInputStyle }}>[m
+[32m+[m[32m                      <option value="เงินโอน">เงินโอน</option>[m
+[32m+[m[32m                      <option value="เงินสด">เงินสด</option>[m
+[32m+[m[32m                    </select>[m
+[32m+[m[32m                  </div>[m
+[32m+[m[32m                  <div>[m
+[32m+[m[32m                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>ส่วนลดท้ายบิล (บาท)</label>[m
+[32m+[m[32m                    <input type="number" min="0" step="any" value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} placeholder="0" style={{ width: '100%', padding: '9px', boxSizing: 'border-box', borderRadius: '6px', border: '1px solid #94a3b8', ...readableInputStyle }} />[m
+[32m+[m[32m                  </div>[m
+[32m+[m[32m                  <div>[m
+[32m+[m[32m                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>หมายเหตุส่วนลด</label>[m
+[32m+[m[32m                    <input type="text" value={discountNote} onChange={(e) => setDiscountNote(e.target.value)} placeholder="เช่น โปรโมชัน / ปัดเศษ" style={{ width: '100%', padding: '9px', boxSizing: 'border-box', borderRadius: '6px', border: '1px solid #94a3b8', ...readableInputStyle }} />[m
+[32m+[m[32m                  </div>[m
+[32m+[m[32m                </div>[m
+[32m+[m
+[32m+[m[32m                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>[m
+[32m+[m[32m                  <div>[m
+[32m+[m[32m                    <div style={{ fontSize: '14px', color: '#1e3a8a' }}>[m
+[32m+[m[32m                      ยอดรวมสินค้า: <b>{subtotalOrderAmount.toLocaleString()}</b> บาท[m
+[32m+[m[32m                      {orderDiscountNum > 0 && <> · ส่วนลด: <b style={{ color: '#c62828' }}>-{orderDiscountNum.toLocaleString()}</b> บาท</>}[m
+[32m+[m[32m                    </div>[m
+[32m+[m[32m                    <h3 style={{ margin: '4px 0 0 0', color: '#0d47a1' }}>ยอดสุทธิ: {netOrderAmount.toLocaleString()} บาท</h3>[m
+[32m+[m[32m                  </div>[m
+[32m+[m[32m                  <button[m
+[32m+[m[32m                    type="submit"[m
+[32m+[m[32m                    disabled={submittingOrder}[m
+[32m+[m[32m                    style={{[m
+[32m+[m[32m                      background: submittingOrder ? '#9ca3af' : '#1565c0',[m
+[32m+[m[32m                      color: 'white',[m
+[32m+[m[32m                      padding: '12px 24px',[m
+[32m+[m[32m                      border: 'none',[m
+[32m+[m[32m                      borderRadius: '6px',[m
+[32m+[m[32m                      cursor: submitt

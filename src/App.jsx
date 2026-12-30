@@ -104,12 +104,12 @@ export default function App() {
   // ==========================================
   const [marketMode, setMarketMode] = useState('close') // 'prep' | 'close'
   const [marketName, setMarketName] = useState('ตลาด')
-  const [marketQuantities, setMarketQuantities] = useState({}) // จำนวนไปขาย
-  const [marketRemainingQuantities, setMarketRemainingQuantities] = useState({}) // จำนวนที่เหลืออยู่
+  const [marketQuantities, setMarketQuantities] = useState({})
+  const [marketRemainingQuantities, setMarketRemainingQuantities] = useState({})
   const [marketCashAmount, setMarketCashAmount] = useState('')
   const [marketTransferAmount, setMarketTransferAmount] = useState('')
-  const [marketDiffAmountInput, setMarketDiffAmountInput] = useState('0') // ผลต่างจากการตลาด (default 0)
-  const [marketDamageAmountInput, setMarketDamageAmountInput] = useState('0') // ผลต่างจากการเสียหาย (default 0)
+  const [marketDiffAmountInput, setMarketDiffAmountInput] = useState('0')
+  const [marketDamageAmountInput, setMarketDamageAmountInput] = useState('0')
   const [marketDiffWarning, setMarketDiffWarning] = useState('')
   const [marketNote, setMarketNote] = useState('')
   const [marketDraftSavedAt, setMarketDraftSavedAt] = useState('')
@@ -212,8 +212,7 @@ export default function App() {
   const [markMarketDoneImmediately, setMarkMarketDoneImmediately] = useState(true)
   const [submittingOrder, setSubmittingOrder] = useState(false)
 
-  const [orderStep, setOrderStep] = useState('form')
-  const [pendingOrderData, setPendingOrderData] = useState(null)
+  const [orderStep, setOrderStep] = useState('form') // 'form' | 'success'
   const [completedOrderText, setCompletedOrderText] = useState('')
 
   // ==========================================
@@ -726,7 +725,11 @@ export default function App() {
     return sum + getEffectiveUnitPrice(p, customerName) * qty
   }, 0)
 
-  function handleReviewOrder(e) {
+  const discountOrderNum = Math.max(0, Number(discountAmount) || 0)
+  const netOrderAmount = Math.max(0, subtotalOrderAmount - discountOrderNum)
+
+  // บันทึกคำสั่งซื้อทันทีโดยไม่ผ่านหน้า "ยืนยันคำสั่งซื้อ"
+  async function handleSubmitOrderDirect(e) {
     e.preventDefault()
     const trimmedCustomerName = customerName.trim()
     if (!trimmedCustomerName) {
@@ -734,46 +737,38 @@ export default function App() {
       return
     }
     const orderedItems = activeProducts
-      .map(p => ({ product: p, qty: Number(quantities[p.sku]) || 0, unitPrice: getEffectiveUnitPrice(p, trimmedCustomerName) }))
+      .map(p => ({
+        product: p,
+        qty: Number(quantities[p.sku]) || 0,
+        unitPrice: getEffectiveUnitPrice(p, trimmedCustomerName)
+      }))
       .filter(item => item.qty > 0)
     if (orderedItems.length === 0) {
       openAlertModal('ข้อมูลยังไม่ครบ', 'กรุณาใส่จำนวนสินค้าอย่างน้อย 1 รายการครับ')
       return
     }
+
     const customerInfo = findActiveCustomerByName(trimmedCustomerName)
     const custType = customerInfo?.customer_type || 'retail'
     const subTotal = orderedItems.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)
-    setPendingOrderData({
-      customerName: trimmedCustomerName,
-      customerType: custType,
-      customerPhone: customerInfo ? customerInfo.phone : '-',
-      customerAddress: customerInfo ? customerInfo.address : '-',
-      items: orderedItems,
-      subtotalAmount: subTotal,
-      isMarketInstantDone: custType === 'market' && markMarketDoneImmediately
-    })
-    setMessage('')
-    setOrderStep('confirm')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  async function handleConfirmSaveOrder() {
-    if (!pendingOrderData) return
+    const isMarketInstantDone = custType === 'market' && markMarketDoneImmediately
     const chosenPayment = paymentMethod === 'เงินสด' ? 'เงินสด' : 'เงินโอน'
+
     try {
       setSubmittingOrder(true)
       setMessage('')
-      const { customerName: cName, items, subtotalAmount, isMarketInstantDone } = pendingOrderData
       const disc = Math.max(0, Number(discountAmount) || 0)
       const discNote = discountNote.trim()
-      const totalAmount = Math.max(0, subtotalAmount - disc)
-      if (!findActiveCustomerByName(cName)) {
-        await supabase.from('customers').insert([{ name: cName, customer_type: 'retail', is_active: true }])
+      const totalAmount = Math.max(0, subTotal - disc)
+
+      if (!customerInfo) {
+        await supabase.from('customers').insert([{ name: trimmedCustomerName, customer_type: 'retail', is_active: true }])
         await fetchCustomers()
       }
+
       const orderPayload = {
-        customer_name: cName,
-        subtotal_amount: subtotalAmount,
+        customer_name: trimmedCustomerName,
+        subtotal_amount: subTotal,
         discount_amount: disc,
         discount_note: discNote || null,
         total_amount: totalAmount,
@@ -785,6 +780,7 @@ export default function App() {
         pa_done: isMarketInstantDone,
         is_cancelled: false
       }
+
       let { data: orderData, error: orderError } = await supabase.from('orders').insert([orderPayload]).select()
       if (orderError && String(orderError.message || '').includes('payment_method')) {
         const { payment_method, ...fallbackPayload } = orderPayload
@@ -793,8 +789,9 @@ export default function App() {
         orderError = retryRes.error
       }
       if (orderError) throw orderError
+
       const newOrderId = orderData[0].id
-      const itemsToInsert = items.map(item => ({
+      const itemsToInsert = orderedItems.map(item => ({
         order_id: newOrderId,
         product_sku: item.product.sku,
         product_name: item.product.name,
@@ -803,6 +800,7 @@ export default function App() {
         price_unit: item.unitPrice,
         subtotal: item.unitPrice * item.qty
       }))
+
       let { error: itemError } = await supabase.from('order_items').insert(itemsToInsert)
       if (itemError && String(itemError.message || '').includes('packed_qty')) {
         const fallbackItems = itemsToInsert.map(({ packed_qty, ...rest }) => rest)
@@ -810,19 +808,22 @@ export default function App() {
         itemError = retryItems.error
       }
       if (itemError) throw itemError
-      let summaryText = `🌱 ฟาร์มเป็นธรรม - ยืนยันคำสั่งซื้อ\n------------------------------------\n🧾 เลขที่บิล: #${newOrderId}\n👤 ลูกค้า: ${cName}\n💳 การรับเงิน: ${chosenPayment}\n📅 วันที่: ${new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}\n------------------------------------\n📦 รายการสินค้า:\n`
-      items.forEach((item, idx) => {
+
+      let summaryText = `🌱 ฟาร์มเป็นธรรม - ยืนยันคำสั่งซื้อ\n------------------------------------\n🧾 เลขที่บิล: #${newOrderId}\n👤 ลูกค้า: ${trimmedCustomerName}\n💳 การรับเงิน: ${chosenPayment}\n📅 วันที่: ${new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}\n------------------------------------\n📦 รายการสินค้า:\n`
+      orderedItems.forEach((item, idx) => {
         summaryText += `${idx + 1}. ${item.product.name} x ${item.qty} ${cleanUnitLabel(item.product.unit)} (@${item.unitPrice.toLocaleString()}) = ${(item.unitPrice * item.qty).toLocaleString()} บาท\n`
       })
-      summaryText += `------------------------------------\n💵 ยอดรวมสินค้า: ${subtotalAmount.toLocaleString()} บาท\n`
+      summaryText += `------------------------------------\n💵 ยอดรวมสินค้า: ${subTotal.toLocaleString()} บาท\n`
       if (disc > 0) summaryText += `🏷️ ส่วนลดท้ายบิล: -${disc.toLocaleString()} บาท${discNote ? ` (${discNote})` : ''}\n`
       summaryText += `💰 ยอดสุทธิทั้งสิ้น: ${totalAmount.toLocaleString()} บาท\n🙏 ขอบพระคุณที่อุดหนุนฟาร์มเป็นธรรมครับ ❤️`
+
       setCompletedOrderText(summaryText)
       setOrderStep('success')
+      setMessage(`✅ บันทึกคำสั่งซื้อ #${newOrderId} เรียบร้อยแล้วครับ`)
       await fetchOrders()
+      window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (error) {
-      setMessage('❌ เกิดข้อผิดพลาดในการบันทึก: ' + error.message)
-      setOrderStep('confirm')
+      openAlertModal('บันทึกไม่สำเร็จ', 'เกิดข้อผิดพลาดในการบันทึก: ' + error.message)
     } finally {
       setSubmittingOrder(false)
     }
@@ -983,10 +984,6 @@ export default function App() {
     }
   }
 
-  function handleCancelOrder() {
-    setOrderStep('form')
-  }
-
   function handleBackToMainMenu() {
     setCustomerName('')
     setQuantities({})
@@ -994,7 +991,6 @@ export default function App() {
     setDiscountNote('')
     setPaymentMethod('เงินโอน')
     setMarkMarketDoneImmediately(true)
-    setPendingOrderData(null)
     setCompletedOrderText('')
     setOrderStep('form')
     setActiveSheet('frontend')
@@ -1766,7 +1762,7 @@ export default function App() {
       {activeTab === 'order' && (
         <div>
           {orderStep === 'form' && (
-            <form onSubmit={handleReviewOrder}>
+            <form onSubmit={handleSubmitOrderDirect}>
               <div style={{ background: '#f5f5f5', padding: '15px', borderRadius: '8px', marginBottom: '20px', border: '1px solid #ddd' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
                   <label style={{ fontWeight: 'bold' }}>ชื่อลูกค้า:</label>
@@ -1776,9 +1772,17 @@ export default function App() {
                     </span>
                   )}
                 </div>
-                <input type="text" list="customer-list" value={customerName} onChange={(e) => setCustomerName(e.target.value)} style={{ width: '100%', padding: '10px', boxSizing: 'border-box', fontSize: '16px', ...readableInputStyle }} />
+                <input type="text" list="customer-list" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="พิมพ์หรือเลือกชื่อลูกค้า" style={{ width: '100%', padding: '10px', boxSizing: 'border-box', fontSize: '16px', ...readableInputStyle }} />
                 <datalist id="customer-list">{activeCustomers.map(cust => <option key={cust.id} value={cust.name} />)}</datalist>
+
+                {selectedCustomerType === 'market' && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '10px', fontSize: '13px', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={markMarketDoneImmediately} onChange={(e) => setMarkMarketDoneImmediately(e.target.checked)} />
+                    ทำเครื่องหมายว่าลูกค้าตลาดนัดรับและแพ็กเสร็จทันที
+                  </label>
+                )}
               </div>
+
               <h2>📦 รายการสินค้าพร้อมขาย ({activeProducts.length} รายการ)</h2>
               {loading ? <p>กำลังโหลดข้อมูล...</p> : (
                 <div style={{ overflowX: 'auto' }}>
@@ -1806,26 +1810,46 @@ export default function App() {
                   </table>
                 </div>
               )}
+
+              <div style={{ background: '#f5f5f5', padding: '15px', borderRadius: '8px', marginBottom: '16px', border: '1px solid #ddd' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>การรับเงิน</label>
+                    <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} style={{ width: '100%', padding: '8px', boxSizing: 'border-box', borderRadius: '6px', border: '1px solid #cbd5e1', ...readableInputStyle }}>
+                      <option value="เงินโอน">เงินโอน</option>
+                      <option value="เงินสด">เงินสด</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>ส่วนลดท้ายบิล (บาท)</label>
+                    <input type="number" min="0" step="any" value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} placeholder="0" style={{ width: '100%', padding: '8px', boxSizing: 'border-box', borderRadius: '6px', border: '1px solid #cbd5e1', ...readableInputStyle }} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>หมายเหตุส่วนลด</label>
+                    <input type="text" value={discountNote} onChange={(e) => setDiscountNote(e.target.value)} placeholder="เช่น ส่วนลดเงินสด / โปรโมชัน" style={{ width: '100%', padding: '8px', boxSizing: 'border-box', borderRadius: '6px', border: '1px solid #cbd5e1', ...readableInputStyle }} />
+                  </div>
+                </div>
+              </div>
+
               <div style={{ background: '#e3f2fd', padding: '16px', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-                <h3 style={{ margin: 0, color: '#0d47a1' }}>ยอดรวมสินค้า: {subtotalOrderAmount.toLocaleString()} บาท</h3>
-                <button type="submit" style={{ background: '#1565c0', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}>Submit</button>
+                <div>
+                  <h3 style={{ margin: 0, color: '#0d47a1' }}>ยอดสุทธิ: {netOrderAmount.toLocaleString()} บาท</h3>
+                  <div style={{ fontSize: '13px', color: '#334155', marginTop: '4px' }}>
+                    รวมสินค้า {subtotalOrderAmount.toLocaleString()} บาท
+                    {discountOrderNum > 0 ? ` · ส่วนลด -${discountOrderNum.toLocaleString()} บาท` : ''}
+                    {` · ${paymentMethod}`}
+                  </div>
+                </div>
+                <button type="submit" disabled={submittingOrder} style={{ background: '#1565c0', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', cursor: submittingOrder ? 'not-allowed' : 'pointer', fontSize: '16px', fontWeight: 'bold' }}>
+                  {submittingOrder ? 'กำลังบันทึก...' : 'บันทึกคำสั่งซื้อ'}
+                </button>
               </div>
             </form>
-          )}
-          {orderStep === 'confirm' && pendingOrderData && (
-            <div style={{ background: '#fffde7', padding: '20px', borderRadius: '8px', border: '2px solid #fbc02d' }}>
-              <h2 style={{ marginTop: 0, color: '#f57f17' }}>⚠️ ยืนยันคำสั่งซื้อ</h2>
-              <p><b>ลูกค้า:</b> {pendingOrderData.customerName}</p>
-              <div style={{ display: 'flex', gap: '12px', marginTop: '16px' }}>
-                <button type="button" onClick={handleConfirmSaveOrder} disabled={submittingOrder} style={{ background: '#2e7d32', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', flex: 1 }}>Submit</button>
-                <button type="button" onClick={handleCancelOrder} style={{ background: '#d32f2f', color: 'white', padding: '12px 24px', border: 'none', borderRadius: '6px', flex: 1 }}>Cancel</button>
-              </div>
-            </div>
           )}
           {orderStep === 'success' && (
             <div style={{ background: '#e8f5e9', padding: '20px', borderRadius: '8px', border: '2px solid #2e7d32' }}>
               <textarea readOnly value={completedOrderText} rows="12" style={{ width: '100%', ...readableInputStyle }} />
-              <button type="button" onClick={handleBackToMainMenu} style={{ marginTop: '12px', background: '#1565c0', color: 'white', padding: '10px 20px', border: 'none', borderRadius: '6px' }}>🏠 กลับหน้าหลัก</button>
+              <button type="button" onClick={handleBackToMainMenu} style={{ marginTop: '12px', background: '#1565c0', color: 'white', padding: '10px 20px', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>🏠 กลับหน้าหลัก</button>
             </div>
           )}
         </div>
@@ -1953,7 +1977,6 @@ export default function App() {
             </div>
           )}
 
-          {/* 4 & 5: ยอดรับเงินสด/โอน + ผลต่างรวม + ผลต่างการตลาด/เสียหาย */}
           <div style={{ background: '#fffbeb', border: '1px solid #f59e0b', borderRadius: '8px', padding: '16px', marginBottom: '20px' }}>
             <h3 style={{ margin: '0 0 12px 0', color: '#92400e' }}>4–5. สรุปยอดรับเงิน และคำนวณผลต่างเทียบยอดควรได้</h3>
 
@@ -2095,13 +2118,147 @@ export default function App() {
 
       {activeTab === 'prepare' && (
         <div style={{ background: '#e0f2f1', padding: '20px', borderRadius: '8px', border: '2px solid #00796b' }}>
-          <h2 style={{ marginTop: 0 }}>📦 เตรียมสินค้า ({prepareProductSummary.length} รายการ)</h2>
-          <form onSubmit={handleConfirmPrepare}>
-            <button type="submit" disabled={confirmingPrepare} style={{ background: '#00796b', color: '#fff', padding: '10px 20px', border: 'none', borderRadius: '6px' }}>✅ ยืนยันการเตรียมสินค้า</button>
-          </form>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+            <div>
+              <h2 style={{ margin: 0, color: '#004d40' }}>📦 เตรียมสินค้า ({prepareProductSummary.length} รายการ)</h2>
+              <div style={{ fontSize: '13px', color: '#00695c', marginTop: '4px' }}>
+                อ้างอิงจากบิลค้างส่ง {pendingFulfillmentOrders.length} บิล — กรอกจำนวนที่ขาดจริงได้หากของไม่พอ
+              </div>
+            </div>
+            {Object.keys(shortageInputs).length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShortageInputs({})
+                  setPrepareResult(null)
+                }}
+                style={{ background: '#ffffff', color: '#00796b', border: '1px solid #00796b', padding: '7px 14px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}
+              >
+                ล้างยอดขาด
+              </button>
+            )}
+          </div>
+
+          {loading ? (
+            <p>กำลังโหลดข้อมูล...</p>
+          ) : prepareProductSummary.length === 0 ? (
+            <div style={{ background: '#ffffff', padding: '20px', borderRadius: '6px', border: '1px solid #80cbc4', textAlign: 'center', color: '#475569' }}>
+              ไม่มีรายการสินค้าที่ต้องเตรียมในขณะนี้ครับ
+            </div>
+          ) : (
+            <form onSubmit={handleConfirmPrepare}>
+              <div style={{ overflowX: 'auto', marginBottom: '16px' }}>
+                <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', background: '#ffffff' }}>
+                  <thead>
+                    <tr style={{ background: '#b2dfdb', color: '#004d40' }}>
+                      <th style={{ width: '60px' }}>ลำดับ</th>
+                      <th>SKU</th>
+                      <th>ชื่อสินค้า</th>
+                      <th style={{ width: '110px', textAlign: 'center' }}>หน่วย</th>
+                      <th style={{ width: '120px', textAlign: 'right' }}>ยอดต้องเตรียม</th>
+                      <th style={{ width: '165px', textAlign: 'center' }}>ขาดจริง</th>
+                      <th style={{ width: '120px', textAlign: 'right' }}>พร้อมจัดสรร</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {prepareProductSummary.map((row, idx) => {
+                      const rawShort = Number(shortageInputs[row.sku]) || 0
+                      const shortQty = Math.max(0, Math.min(rawShort, row.totalQty))
+                      const readyQty = Math.max(0, row.totalQty - shortQty)
+
+                      return (
+                        <tr key={row.sku}>
+                          <td style={{ textAlign: 'center' }}>{idx + 1}</td>
+                          <td><b>{row.sku}</b></td>
+                          <td style={{ fontWeight: 'bold' }}>{row.name}</td>
+                          <td style={{ textAlign: 'center' }}>{cleanUnitLabel(row.unit)}</td>
+                          <td style={{ textAlign: 'right', fontWeight: 'bold' }}>{row.totalQty.toLocaleString()}</td>
+                          <td style={{ textAlign: 'center' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setShortageInputs(prev => {
+                                    const next = Math.max(0, (Number(prev[row.sku]) || 0) - 1)
+                                    return { ...prev, [row.sku]: next > 0 ? String(next) : '' }
+                                  })
+                                }
+                                style={{ width: '30px', height: '34px' }}
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="0"
+                                max={row.totalQty}
+                                step="any"
+                                value={shortageInputs[row.sku] || ''}
+                                onChange={(e) => setShortageInputs(prev => ({ ...prev, [row.sku]: e.target.value }))}
+                                placeholder="0"
+                                style={{ width: '64px', padding: '6px 4px', textAlign: 'center', ...readableInputStyle }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setShortageInputs(prev => {
+                                    const next = Math.min(row.totalQty, (Number(prev[row.sku]) || 0) + 1)
+                                    return { ...prev, [row.sku]: next > 0 ? String(next) : '' }
+                                  })
+                                }
+                                style={{ width: '30px', height: '34px' }}
+                              >
+                                +
+                              </button>
+                            </div>
+                          </td>
+                          <td style={{ textAlign: 'right', fontWeight: 'bold', color: shortQty > 0 ? '#b45309' : '#00796b' }}>
+                            {readyQty.toLocaleString()}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="submit"
+                  disabled={confirmingPrepare}
+                  style={{ background: '#00796b', color: '#fff', padding: '10px 22px', border: 'none', borderRadius: '6px', cursor: confirmingPrepare ? 'not-allowed' : 'pointer', fontWeight: 'bold', fontSize: '15px' }}
+                >
+                  {confirmingPrepare ? 'กำลังยืนยัน...' : '✅ ยืนยันการเตรียมสินค้า'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { fetchOrders(); fetchMovements() }}
+                  style={{ background: '#ffffff', color: '#004d40', padding: '10px 16px', border: '1px solid #00796b', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}
+                >
+                  🔄 รีเฟรชยอด
+                </button>
+              </div>
+            </form>
+          )}
+
           {prepareResult && (
-            <div style={{ marginTop: '14px', background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #80cbc4' }}>
-              {prepareResult === 'ready' ? 'สินค้าพร้อมครบทุกรายการครับ' : <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{prepareResult.text}</pre>}
+            <div style={{ marginTop: '16px', background: '#fff', padding: '14px', borderRadius: '6px', border: '1px solid #80cbc4' }}>
+              {prepareResult === 'ready' ? (
+                <div style={{ fontWeight: 'bold', color: '#00695c' }}>✅ สินค้าพร้อมครบทุกรายการครับ</div>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
+                    <b style={{ color: '#b45309' }}>📋 ข้อความแจ้งรายการขาดจริง (จัดสรรตามลำดับบิลเก่าก่อน)</b>
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard?.writeText(prepareResult.text)}
+                      style={{ background: '#1565c0', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: '5px', cursor: 'pointer', fontSize: '13px', fontWeight: 'bold' }}
+                    >
+                      คัดลอกข้อความ
+                    </button>
+                  </div>
+                  <pre style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: '13px' }}>{prepareResult.text}</pre>
+                </>
+              )}
             </div>
           )}
         </div>
